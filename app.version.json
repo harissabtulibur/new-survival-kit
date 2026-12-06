@@ -1,0 +1,66 @@
+{
+  "appName": "OFFLINE SURVIVAL INTERNET",
+  "shortName": "Survival OSI",
+  "appId": "com.harissabtulibur.offlinesurvival",
+  "windowsGuid": "d9f4a8e2-7c31-4b65-9e18-2f8a3c1d4e90",
+  "version": "2.3.0",
+  "buildNumber": 5,
+  "dbSchemaVersion": 3,
+  "categorySchemaVersion": 4,
+  "author": "harissabtulibur",
+  "releaseDate": "2026-12-07",
+  "changelog": [
+    {
+      "version": "2.3.0",
+      "buildNumber": 5,
+      "date": "2026-12-07",
+      "notes": [
+        "Perbaikan menyeluruh proxy browser internal untuk Google Search, Google Images, dan DuckDuckGo agar terhindar dari blokir X-Frame-Options / redirect iframe.",
+        "Pemisahan dan perluasan kategori Ensiklopedia dengan batas ketat maksimal 60 artikel per kategori (seri 001, 002, 003) menjadi 440 kategori & 13.665 artikel, mempertahankan 120 kategori Survival awal tetap utuh.",
+        "Pemisahan Mamalia Kaki Empat Herbivora (Rusa, Rusa Bawean, Kijang, Kancil, Jerapah, Badak, Gajah) dari Marsupial/Karnivora/Omnivora, pengelompokan Burung (Air, Pemangsa Karnivora, Pemakan Serangga, Nektarivora), serta Perkebunan Rakyat (Kopi Gayo, Toraja, Teh Melati, Kakao, Rempah) terpisah dari Minuman Herbal."
+      ]
+    },
+    {
+      "version": "2.2.0",
+      "buildNumber": 4,
+      "date": "2026-12-07",
+      "notes": [
+        "Ekspansi 40 kategori Ensiklopedia Umum (ID #371–#410) beserta artikel nyata di bidang Biografi, Geografi, Sejarah, Arkeologi, Astronomi, Ilmu Komputer, Internet, Fisika, Kimia, Matematika, Kuliner, Olahraga, hingga Rusa (Cervidae).",
+        "Perbaikan peringkat pencarian 1 kata agar memprioritaskan kecocokan judul terlebih dahulu baru kata kunci tanpa polusi substring tengah kata.",
+        "Penambahan proxy browser web sisi server (/api/browser-proxy) dengan proteksi SSRF agar Google, DuckDuckGo, Wikipedia, dan situs X-Frame-Options/CSP dapat dibuka langsung di tab browser aplikasi, disertai bookmark default Google."
+      ]
+    },
+    {
+      "version": "2.1.0",
+      "buildNumber": 3,
+      "date": "2026-12-07",
+      "notes": [
+        "Penambahan saklar eksplisit Mode Online / Offline serta Browser Web internal (address bar, navigasi, bookmark, riwayat, dan fallback browser eksternal).",
+        "Normalisasi taksonomi kategori mencakup 40 bidang pengetahuan & kandidat subkategori tanpa folder A-F atau nomor 1-40, dilengkapi Pengelola Kategori & Alias dinamis.",
+        "Integrasi tombol Cari Gambar di Google & Wikimedia Commons, pengunduh URL gambar dengan deteksi CORS, kompresi WebP, thumbnail, dan deduplikasi hash SHA-256.",
+        "Dukungan pembuatan artikel baru (Artikel Umum & Artikel Khusus saling tertaut), validasi cadangan database lengkap lintas Windows/Android, dan Runner Pengujian Sistem."
+      ]
+    },
+    {
+      "version": "2.0.0",
+      "buildNumber": 2,
+      "date": "2026-12-07",
+      "notes": [
+        "Audit data menyeluruh pada 13.200 artikel, 370 kategori, gambar, referensi, dan hyperlink internal.",
+        "Perbaikan kesesuaian gambar (menghapus gambar yang tidak cocok objeknya dan menambahkan status IMAGE_MISSING / VERIFIED / AI_GENERATED).",
+        "Perbaikan target hyperlink internal, pelacakan tautan balik, normalisasi kategori anti-duplikasi, dan tabel data terstruktur.",
+        "Penambahan Editor Artikel dengan riwayat revisi versi, sistem Tab ala Google Chrome, Sidebar lipat, konsol Quality Control, dan menu Settings terpadu."
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "buildNumber": 1,
+      "date": "2026-12-06",
+      "notes": [
+        "Rilis perdana lintas platform (Web PWA, Windows Desktop, dan Android APK).",
+        "Indeks awal artikel praktis & flora-fauna berbahasa Indonesia 100% offline.",
+        "Dukungan pembaruan APK & Windows in-place tanpa install ulang dan tanpa menghapus data lokal."
+      ]
+    }
+  ]
+}

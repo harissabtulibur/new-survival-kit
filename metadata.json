@@ -1,0 +1,6 @@
+{
+  "name": "OFFLINE SURVIVAL INTERNET",
+  "description": "Universal Offline Encyclopedia berisi 13.665+ artikel dalam 440 kategori (maksimal 60 artikel/kategori, seri 001/002/003) lintas 40 bidang pengetahuan (Survival, Wikipedia Flora-Fauna, Mamalia Herbivora, Perkebunan Rakyat, Biografi, Geografi, Sejarah, Sains, Teknologi) untuk Indonesia, lengkap dengan pencarian lokal, editor revisi, dan browser web online/offline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
