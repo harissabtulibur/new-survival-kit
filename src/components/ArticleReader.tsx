@@ -20,7 +20,11 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { CATEGORY_STATS } from '../data/catalog';
-import { CATEGORIES } from '../data/categories';
+import {
+  CATEGORIES,
+  isSvgPlateRelevant,
+  isTechnicalDiagramRelevant,
+} from '../data/categories';
 import {
   getArticleByIdAny,
   getCategoryByIdAny,
@@ -41,6 +45,7 @@ import {
   ArticleCatalogItem,
   ArticleSectionContent,
   VerificationStatus,
+  WikiSpeciesMeta,
 } from '../types/survival';
 import { TechnicalDiagram } from './TechnicalDiagram';
 
@@ -124,6 +129,21 @@ const STATUS_DISPLAY: Record<VerificationStatus, string> = {
   REJECTED: 'Ditolak',
 };
 
+function getKingdomLabel(kingdom: WikiSpeciesMeta['kingdom']): string {
+  switch (kingdom) {
+    case 'Plantae':
+      return 'Botani Nusantara';
+    case 'Animalia':
+      return 'Zoologi Nusantara';
+    case 'Fungi':
+      return 'Mikologi Nusantara';
+    case 'Protista':
+      return 'Protista & Alga';
+    case 'Bacteria':
+      return 'Mikrobiologi';
+  }
+}
+
 export const ArticleReader: React.FC<ArticleReaderProps> = ({
   catalogItem,
   content,
@@ -171,6 +191,8 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const dataYear = content?.dataYear ?? catalogItem.dataYear;
   const articleKind = content?.articleKind ?? catalogItem.articleKind;
   const externalLinks = content?.externalLinks ?? [];
+  const conceptDefinition = content?.conceptDefinition ?? catalogItem.conceptDefinition;
+  const domainFacts = content?.domainFacts ?? catalogItem.domainFacts;
 
   const batchArticleCount = CATEGORY_STATS.get(catalogItem.categoryId)?.count ?? 30;
   const wiki = content?.wikiMeta ?? catalogItem.wikiMeta;
@@ -179,6 +201,15 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const photoSource = content?.photo?.source ?? catalogItem.photoSource;
   const imageRecord = content?.imageRecord ?? catalogItem.imageRecord;
   const svgPlatePath = content?.svgPlatePath ?? catalogItem.svgImage;
+  const articleDisplayTitle = content?.title ?? catalogItem.title;
+  const showSvgPlate = isSvgPlateRelevant(category, articleDisplayTitle, wiki, svgPlatePath);
+  const diagramTypeToRender = content?.illustration?.diagramType ?? catalogItem.diagramType;
+  const showTechnicalDiagram = isTechnicalDiagramRelevant(
+    diagramTypeToRender,
+    category,
+    articleDisplayTitle,
+    wiki
+  );
   const isAiImage =
     imageRecord?.imageType === 'AI_GENERATED' ||
     content?.photo?.imageType === 'AI_GENERATED' ||
@@ -187,7 +218,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
   const imageSearchQuery = wiki
     ? `${wiki.commonName} ${wiki.latinName}`
-    : `${content?.title ?? catalogItem.title} ${category.name}`;
+    : `${articleDisplayTitle} ${category.name}`;
 
   const prevId =
     catalogItem.numericId > 1
@@ -228,7 +259,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     { id: 'kesalahan', label: '07. Kesalahan Dihindari' },
     { id: 'keselamatan', label: '08. Risiko & Keselamatan' },
     { id: 'indonesia', label: '09. Tips Kondisi Indonesia' },
-    { id: 'ilustrasi', label: '10. Ilustrasi Pendukung' },
+    ...(showTechnicalDiagram ? [{ id: 'ilustrasi', label: '10. Diagram Konsep Offline' }] : []),
     ...(settings.showReferences ? [{ id: 'referensi', label: '11. Sumber Referensi' }] : []),
     ...(settings.showRelatedAndBacklinks ? [{ id: 'terkait', label: '12. Terkait & Backlinks' }] : []),
   ];
@@ -406,13 +437,50 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             />
           </p>
 
-          {/* Wikipedia-Style Infobox for Flora & Fauna Species */}
+          {conceptDefinition && (
+            <section
+              aria-label="Definisi Konsep"
+              className="mb-6 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-stone-900/50 p-4 sm:p-5 space-y-1.5"
+            >
+              <div className="text-[11px] font-mono uppercase tracking-wider text-emerald-800 dark:text-emerald-400">
+                Definisi &amp; Penjelasan Inti
+              </div>
+              <p className={`text-stone-800 dark:text-stone-200 leading-relaxed ${fontSizeClass}`}>
+                <WikiLinkedText
+                  text={conceptDefinition}
+                  currentArticleId={catalogItem.id}
+                  customLinks={content?.customLinks}
+                  onSelectArticle={onSelectArticle}
+                  defaultOpenNewTab={defaultNewTab}
+                  maxLinks={4}
+                />
+              </p>
+            </section>
+          )}
+
+          {!wiki && domainFacts && domainFacts.length > 0 && !content && (
+            <div className="mb-6 overflow-x-auto rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-950">
+              <div className="px-4 py-2.5 bg-stone-100/80 dark:bg-stone-900 text-sm font-serif font-semibold text-stone-900 dark:text-stone-100 border-b border-stone-200 dark:border-stone-800">
+                Ringkasan Fakta &amp; Parameter
+              </div>
+              <dl className="divide-y divide-stone-200/70 dark:divide-stone-800/70 text-xs sm:text-sm">
+                {domainFacts.map((fact, idx) => (
+                  <div key={idx} className="px-4 py-2 grid grid-cols-3 gap-3">
+                    <dt className="font-medium text-stone-500 dark:text-stone-400">{fact.label}</dt>
+                    <dd className="col-span-2 text-stone-900 dark:text-stone-100">{fact.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+
+          {/* Wikipedia-Style Infobox for Flora, Fauna, Fungi & Microorganism Species */}
           {wiki && (
             <aside className="mb-8 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900/90 overflow-hidden shadow-xs">
               <div className="px-5 py-3.5 bg-emerald-900/10 dark:bg-emerald-950/60 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-mono uppercase tracking-wider text-emerald-800 dark:text-emerald-400">
-                    Ensiklopedia {wiki.kingdom === 'Plantae' ? 'Botani Nusantara' : 'Zoologi Nusantara'}
+                    Ensiklopedia {getKingdomLabel(wiki.kingdom)}
                   </div>
                   <h2 className="text-lg sm:text-xl font-serif font-semibold text-stone-900 dark:text-stone-50">
                     {wiki.commonName}
@@ -550,16 +618,16 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             </aside>
           )}
 
-          {/* Media Documentation for non-wiki & SVG diagram */}
-          {settings.showImages && (
-            <div className={`mb-8 grid gap-4 ${photoPath && svgPlatePath && !wiki ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}>
+          {/* Media Documentation for non-wiki & relevant SVG diagram */}
+          {settings.showImages && (!wiki || (showSvgPlate && !svgFailed)) && (
+            <div className={`mb-8 grid gap-4 ${photoPath && showSvgPlate && !wiki ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}>
               {!wiki && (
                 <figure>
                   <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-100 dark:bg-stone-900 aspect-[16/9] relative">
                     {photoPath && !imgFailed ? (
                       <img
                         src={photoPath}
-                        alt={content?.title ?? catalogItem.title}
+                        alt={articleDisplayTitle}
                         referrerPolicy="no-referrer"
                         onError={() => setImgFailed(true)}
                         className="w-full h-full object-cover"
@@ -571,7 +639,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                           Status Visual: IMAGE_MISSING
                         </p>
                         <p className="text-xs text-stone-500 mt-1 max-w-sm">
-                          Foto dokumentasi objek spesifik belum tersedia. Gunakan diagram skematis kategori atau unggah foto melalui Editor Artikel.
+                          Foto dokumentasi objek spesifik belum tersedia. Gunakan unggahan gambar manual melalui Editor Artikel apabila diperlukan.
                         </p>
                         {onOpenBrowserUrl && (
                           <div className="flex flex-wrap justify-center gap-2 mt-3">
@@ -616,8 +684,8 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 </figure>
               )}
 
-              {/* Preserved SVG Plate labeled clearly as Category Schematic Diagram */}
-              {svgPlatePath && !svgFailed && (
+              {/* SVG Plate only shown when genuinely relevant to the article title & survival domain */}
+              {showSvgPlate && svgPlatePath && !svgFailed && (
                 <figure>
                   <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-100 dark:bg-stone-900 aspect-[16/9] relative">
                     <img
@@ -903,15 +971,17 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 </ul>
               </section>
 
-              <section id="ilustrasi" className="pt-4 border-t border-stone-200 dark:border-stone-800">
-                <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
-                  10. Diagram Konsep Offline
-                </h2>
-                <TechnicalDiagram
-                  type={content.illustration.diagramType}
-                  title={content.title}
-                />
-              </section>
+              {showTechnicalDiagram && (
+                <section id="ilustrasi" className="pt-4 border-t border-stone-200 dark:border-stone-800">
+                  <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
+                    10. Diagram Konsep Offline
+                  </h2>
+                  <TechnicalDiagram
+                    type={content.illustration.diagramType}
+                    title={content.title}
+                  />
+                </section>
+              )}
 
               {settings.showReferences && (
                 <section id="referensi" className="pt-4 border-t border-stone-200 dark:border-stone-800">

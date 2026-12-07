@@ -72,7 +72,7 @@ export interface ReferenceSource {
 export interface WikiSpeciesMeta {
   commonName: string;
   latinName: string;
-  kingdom: 'Plantae' | 'Animalia';
+  kingdom: 'Plantae' | 'Animalia' | 'Fungi' | 'Protista' | 'Bacteria';
   divisionOrPhylum: string;
   className: string;
   order: string;
@@ -145,9 +145,11 @@ export interface ArticleCatalogItem {
   wikiMeta?: WikiSpeciesMeta;
   parentArticleId?: string;
   childArticleIds?: string[];
-  articleKind?: 'general' | 'specific' | 'list' | 'history' | 'location';
+  articleKind?: 'general' | 'specific' | 'list' | 'history' | 'location' | 'humanities';
   dataYear?: string;
   isUserCreated?: boolean;
+  domainFacts?: { label: string; value: string }[];
+  conceptDefinition?: string;
 }
 
 export interface ArticleSectionContent {
@@ -180,9 +182,11 @@ export interface ArticleSectionContent {
   externalLinks?: { label: string; url: string; note?: string }[];
   parentArticleId?: string;
   childArticleIds?: string[];
-  articleKind?: 'general' | 'specific' | 'list' | 'history' | 'location';
+  articleKind?: 'general' | 'specific' | 'list' | 'history' | 'location' | 'humanities';
   dataYear?: string;
   isUserCreated?: boolean;
+  domainFacts?: { label: string; value: string }[];
+  conceptDefinition?: string;
   illustration: {
     imagePath: string;
     diagramType: DiagramType;

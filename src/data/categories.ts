@@ -1,11 +1,11 @@
-import { CategoryMeta, ReferenceSource } from '../types/survival';
+import { CategoryMeta, DiagramType, PhotoOrigin, ReferenceSource, WikiSpeciesMeta } from '../types/survival';
 import { EXTRA_CATEGORIES } from './categoriesExtra';
 import { FLORA_FAUNA_CATEGORIES } from './categoriesFloraFauna';
 import { FLORA_FAUNA_EXTRA_CATEGORIES } from './categoriesFloraFauna2';
 import { WIKI_FLORA_FAUNA_CATEGORIES } from './categoriesWikiFloraFauna';
 import { UNIVERSAL_CATEGORIES } from './categoriesUniversal';
 import { EXPANDED_CATEGORIES } from './categoriesExpanded';
-import { PhotoOrigin } from '../types/survival';
+import { ENCYCLOPEDIA_EXTRA_CATEGORIES } from './encyclopedia/categoriesEncyclopedia';
 
 export const LOCAL_IMAGES = {
   hero: '/src/assets/images/hero_survival_library_1796565322809.jpg',
@@ -240,6 +240,69 @@ export function resolveVerifiedPhotoForArticle(
 
 export function resolvePhotoForCategory(cat: CategoryMeta): PhotoAssetInfo | undefined {
   return resolveVerifiedPhotoForArticle(cat, cat.name) ?? undefined;
+}
+
+/**
+ * Hanya tampilkan pelat vektor SVG jika pelat benar-benar relevan dengan kategori & judul artikel.
+ * Artikel spesies (flora/fauna/jamur/mikroba) dan topik ensiklopedia umum (sejarah, tokoh, negara,
+ * unsur kimia, konsep pedagogi, glosarium) TIDAK boleh menampilkan pelat SVG generik yang tidak sesuai judul.
+ */
+export function isSvgPlateRelevant(
+  cat: CategoryMeta,
+  articleTitle: string,
+  wikiMeta?: WikiSpeciesMeta,
+  svgPlatePath?: string
+): boolean {
+  if (!svgPlatePath) return false;
+  if (wikiMeta || cat.isWikiAtlas) return false;
+  if (cat.id > 120) return false;
+
+  const lowerTitle = articleTitle.toLowerCase();
+  // Hindari menampilkan pelat berlabel spesifik (mis. "Skala pH, Reaksi Sabun Abu") jika judul tidak sesuai
+  if (cat.id === 35 && !/(ph|sabun|abu|karbon aktif|asam|basa|reaksi)/i.test(lowerTitle)) {
+    return false;
+  }
+
+  const fileName = svgPlatePath.split('/').pop() ?? '';
+  const paddedId = String(cat.id).padStart(2, '0');
+  return (
+    fileName.startsWith(`cat-${cat.id}-`) ||
+    fileName.startsWith(`cat-${paddedId}-`)
+  );
+}
+
+/**
+ * Hanya tampilkan diagram teknis bawaan apabila jenis diagram benar-benar sesuai
+ * dengan materi praktis artikel tersebut.
+ */
+export function isTechnicalDiagramRelevant(
+  diagramType: DiagramType,
+  cat: CategoryMeta,
+  articleTitle: string,
+  wikiMeta?: WikiSpeciesMeta
+): boolean {
+  if (wikiMeta || cat.isWikiAtlas) return false;
+  if (cat.id > 120) return false;
+
+  const hay = `${articleTitle} ${cat.name}`.toLowerCase();
+  switch (diagramType) {
+    case 'water-filter':
+      return /(saring|filtrasi|bio-pasir|biosand|karbon aktif|arang|air bersih|pemurnian air|disinfeksi|penjernih|air minum)/.test(hay);
+    case 'rain-harvest':
+      return /(air hujan|first-flush|tandon|sumur|mata air|irigasi|drainase|hidram|air bersih)/.test(hay);
+    case 'solar-wiring':
+      return /(surya|fotovoltaik|pv|listrik|aki|baterai|mppt|pwm|inverter|sekring|ohm|elektronik|turbin|generator)/.test(hay);
+    case 'first-aid':
+      return /(p3k|pertolongan pertama|luka|perdarahan|drabc|triase|patah tulang|resusitasi|medis darurat|bencana)/.test(hay);
+    case 'shelter-frame':
+      return /(shelter|naungan|bivak|tenda|rangka|atap|rumah|bangunan|bambu|konstruksi|lean-to|a-frame)/.test(hay);
+    case 'radio-antenna':
+      return /(radio|antena|vhf|uhf|hf|dipole|handy talky|ht|morse|komunikasi)/.test(hay);
+    case 'compass-nav':
+      return /(kompas|azimuth|navigasi|peta|orientasi|bintang|rasi|cuaca|iklim|angin)/.test(hay);
+    default:
+      return true;
+  }
 }
 
 const CORE_CATEGORIES: CategoryMeta[] = [
@@ -853,6 +916,7 @@ export const CATEGORIES: CategoryMeta[] = [
   ...WIKI_FLORA_FAUNA_CATEGORIES,
   ...UNIVERSAL_CATEGORIES,
   ...EXPANDED_CATEGORIES,
+  ...ENCYCLOPEDIA_EXTRA_CATEGORIES,
 ];
 
 export const VERIFIED_REFERENCE_POOL: Record<string, ReferenceSource[]> = {
@@ -1051,14 +1115,21 @@ export const VERIFIED_REFERENCE_POOL: Record<string, ReferenceSource[]> = {
 const CATEGORY_BY_ID = new Map(CATEGORIES.map((c) => [c.id, c]));
 
 export function getReferencesForCategory(categoryId: number): ReferenceSource[] {
-  if ([1, 2, 13, 45, 51, 88].includes(categoryId)) return VERIFIED_REFERENCE_POOL.water;
-  if ([371, 372, 375, 376, 377, 382, 383, 384, 385, 386, 387, 388, 390, 410, 423, 424, 433, 434, 440].includes(categoryId)) {
+  if ([1, 2, 13, 45, 51, 88, 607].includes(categoryId)) return VERIFIED_REFERENCE_POOL.water;
+  if ([
+    371, 372, 375, 376, 377, 378, 379, 380, 381, 382, 383, 384, 385, 386, 387, 388, 389, 390, 391,
+    410, 423, 424, 433, 434, 440, 459, 460, 461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471,
+    570, 572, 573, 574, 575, 585, 586, 587, 588, 613, 619,
+  ].includes(categoryId)) {
     return VERIFIED_REFERENCE_POOL.universalHistoryBio;
   }
-  if ([373, 374, 401, 402, 425, 426, 427, 432].includes(categoryId)) {
+  if ([
+    373, 374, 401, 402, 425, 426, 427, 432, 449, 450, 451, 452, 453, 454, 455, 456, 457, 458,
+    479, 568, 569, 590, 604, 614, 615,
+  ].includes(categoryId)) {
     return VERIFIED_REFERENCE_POOL.universalGeoAstro;
   }
-  if ([403, 404, 405, 406, 407, 430, 435].includes(categoryId)) {
+  if ([403, 404, 405, 406, 407, 430, 435, 480, 481, 482, 571, 576, 577, 578, 579, 581, 582, 620].includes(categoryId)) {
     return VERIFIED_REFERENCE_POOL.universalComputing;
   }
   const cat = CATEGORY_BY_ID.get(categoryId);

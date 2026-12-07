@@ -1,4 +1,4 @@
-import { CATEGORIES, getReferencesForCategory } from '../data/categories';
+import { CATEGORIES, getReferencesForCategory, isSvgPlateRelevant } from '../data/categories';
 import {
   ArticleCatalogItem,
   ArticleSectionContent,
@@ -22,11 +22,18 @@ interface CategoryKnowledgeTemplate {
 const ARTICLES_BY_CAT = new Map<number, ArticleCatalogItem[]>();
 const ARTICLES_BY_KEYWORD = new Map<string, ArticleCatalogItem[]>();
 const TITLE_COUNT_MAP = new Map<string, number>();
+const CHILDREN_BY_PARENT_ID = new Map<string, ArticleCatalogItem[]>();
 
 for (const item of getCombinedCatalog()) {
   const catList = ARTICLES_BY_CAT.get(item.categoryId) ?? [];
   catList.push(item);
   ARTICLES_BY_CAT.set(item.categoryId, catList);
+
+  if (item.parentArticleId) {
+    const childList = CHILDREN_BY_PARENT_ID.get(item.parentArticleId) ?? [];
+    childList.push(item);
+    CHILDREN_BY_PARENT_ID.set(item.parentArticleId, childList);
+  }
 
   const normTitle = item.title.trim().toLowerCase();
   TITLE_COUNT_MAP.set(normTitle, (TITLE_COUNT_MAP.get(normTitle) ?? 0) + 1);
@@ -56,7 +63,9 @@ function getCategoryTemplate(categoryId: number): CategoryKnowledgeTemplate {
         {
           stepNumber: 1,
           heading: 'Definisi Pokok & Ruang Lingkup Kajian',
-          detail: `${item.title}: ${item.summary}`,
+          detail: item.conceptDefinition
+            ? `${item.title}: ${item.conceptDefinition}`
+            : `${item.title}: ${item.summary}`,
         },
         {
           stepNumber: 2,
@@ -572,12 +581,30 @@ function getCategoryTemplate(categoryId: number): CategoryKnowledgeTemplate {
 }
 
 export function buildRelatedArticleIds(item: ArticleCatalogItem): string[] {
+  const priorityList: ArticleCatalogItem[] = [];
+  const seenIds = new Set<string>([item.id]);
+
+  if (item.parentArticleId) {
+    const parent = getArticleByIdAny(item.parentArticleId);
+    if (parent && !seenIds.has(parent.id)) {
+      priorityList.push(parent);
+      seenIds.add(parent.id);
+    }
+  }
+
+  const children = CHILDREN_BY_PARENT_ID.get(item.id) ?? [];
+  for (const ch of children.slice(0, 3)) {
+    if (!seenIds.has(ch.id)) {
+      priorityList.push(ch);
+      seenIds.add(ch.id);
+    }
+  }
+
   const catArticles = ARTICLES_BY_CAT.get(item.categoryId) ?? [];
-  const sameCat = catArticles.filter((a) => a.id !== item.id).slice(0, 3);
+  const sameCat = catArticles.filter((a) => !seenIds.has(a.id)).slice(0, 3);
+  for (const sc of sameCat) seenIds.add(sc.id);
 
   const crossCat: ArticleCatalogItem[] = [];
-  const seenIds = new Set<string>([item.id, ...sameCat.map((a) => a.id)]);
-
   for (const kw of item.keywords) {
     const matches = ARTICLES_BY_KEYWORD.get(kw.toLowerCase()) ?? [];
     for (const candidate of matches) {
@@ -590,7 +617,7 @@ export function buildRelatedArticleIds(item: ArticleCatalogItem): string[] {
     if (crossCat.length >= 2) break;
   }
 
-  const combined = [...sameCat, ...crossCat];
+  const combined = [...priorityList, ...sameCat, ...crossCat];
   if (combined.length < 4) {
     for (const candidate of getCombinedCatalog()) {
       if (!seenIds.has(candidate.id)) {
@@ -600,7 +627,7 @@ export function buildRelatedArticleIds(item: ArticleCatalogItem): string[] {
       }
     }
   }
-  return combined.slice(0, 5).map((a) => a.id);
+  return combined.slice(0, 6).map((a) => a.id);
 }
 
 export function escapeHtml(str: string): string {
@@ -654,19 +681,22 @@ export function compileArticleContent(
   const basicExplanation = wiki
     ? isCompanionWiki
       ? [
+          ...(item.conceptDefinition ? [item.conceptDefinition] : []),
           item.summary,
           `Dalam kajian ekologi Nusantara, ${wiki.commonName} (${wiki.latinName}) menempati relung penting pada ${wiki.habitat}. Spesies anggota famili ${wiki.family} ini ${wiki.ecologyAndRole}.`,
           `Secara morfologi lapangan, identifikasi akurat didasarkan pada karakter utama: ${wiki.identifyingTraits}. Wilayah persebarannya mencakup ${wiki.distribution} dengan status ${wiki.conservationStatus}.`,
         ]
       : [
+          ...(item.conceptDefinition ? [item.conceptDefinition] : []),
           item.summary,
           `${wiki.commonName} memiliki nama ilmiah ${wiki.latinName} (Genus ${wiki.genus}, Famili ${wiki.family}, Ordo ${wiki.order}, Kelas ${wiki.className}, Divisi/Filum ${wiki.divisionOrPhylum}). Ciri pembeda utamanya adalah ${wiki.identifyingTraits}.`,
           `Habitat utamanya berada di ${wiki.habitat} dengan jangkauan persebaran alami meliputi ${wiki.distribution}. Dari sisi ekologi dan interaksi manusia, spesies ini ${wiki.ecologyAndRole} serta menyandang status konservasi ${wiki.conservationStatus}.`,
         ]
     : [
+        ...(item.conceptDefinition ? [item.conceptDefinition] : []),
         item.summary,
         tpl.basicPrinciple,
-        `Artikel ini disusun untuk tingkat ${item.difficulty.toLowerCase()} dengan klasifikasi kewaspadaan risiko ${item.riskLevel.toLowerCase()}, memprioritaskan kondisi geografis dan ketersediaan bahan di Indonesia serta Asia Tenggara.`,
+        `Artikel ini disusun untuk tingkat ${item.difficulty.toLowerCase()} dengan klasifikasi kewaspadaan risiko ${item.riskLevel.toLowerCase()}, memprioritaskan ketepatan definisi ilmiah serta kondisi terapan di Indonesia dan tingkat global.`,
       ];
 
   const executionSteps = wiki
@@ -730,6 +760,17 @@ export function compileArticleContent(
 
   const svgPlatePath = item.svgImage;
 
+  const domainFactsTable =
+    item.domainFacts && item.domainFacts.length > 0
+      ? [
+          {
+            title: `Ringkasan Fakta & Konsep: ${item.title}`,
+            headers: ['Parameter / Konsep', 'Data Terverifikasi'],
+            rows: item.domainFacts.map((f) => [f.label, f.value]),
+          },
+        ]
+      : [];
+
   const tables = wiki
     ? [
         {
@@ -746,25 +787,33 @@ export function compileArticleContent(
             ['Status Konservasi', wiki.conservationStatus],
           ],
         },
+        ...domainFactsTable,
       ]
-    : [
-        {
-          title: `Matriks Parameter Lapangan: ${item.title}`,
-          headers: ['Aspek', 'Standar Panduan'],
-          rows: [
-            ['Kategori', `${cat.id}. ${cat.name}`],
-            ['Tingkat Kesulitan', item.difficulty],
-            ['Tingkat Risiko', item.riskLevel],
-            ['Kata Kunci Utama', item.keywords.join(', ')],
-            ['Target Keamanan', tpl.emergencyAction.slice(0, 120) + (tpl.emergencyAction.length > 120 ? '...' : '')],
-          ],
-        },
-      ];
+    : domainFactsTable.length > 0
+      ? domainFactsTable
+      : [
+          {
+            title: `Matriks Parameter Lapangan: ${item.title}`,
+            headers: ['Aspek', 'Standar Panduan'],
+            rows: [
+              ['Kategori', `${cat.id}. ${cat.name}`],
+              ['Tingkat Kesulitan', item.difficulty],
+              ['Tingkat Risiko', item.riskLevel],
+              ['Kata Kunci Utama', item.keywords.join(', ')],
+              ['Target Keamanan', tpl.emergencyAction.slice(0, 120) + (tpl.emergencyAction.length > 120 ? '...' : '')],
+            ],
+          },
+        ];
 
   const initialVerificationStatus =
     item.imageRecord?.verificationStatus === 'IMAGE_MISSING'
       ? 'IMAGE_MISSING'
       : 'NOT_CHECKED';
+
+  const resolvedChildIds =
+    item.childArticleIds && item.childArticleIds.length > 0
+      ? item.childArticleIds
+      : (CHILDREN_BY_PARENT_ID.get(item.id) ?? []).map((c) => c.id);
 
   const draftArticle: ArticleSectionContent = {
     id: item.id,
@@ -796,9 +845,11 @@ export function compileArticleContent(
     references: refs,
     relatedArticleIds: relatedIds,
     parentArticleId: item.parentArticleId,
-    childArticleIds: item.childArticleIds,
+    childArticleIds: resolvedChildIds.length > 0 ? resolvedChildIds : undefined,
     articleKind: item.articleKind,
     dataYear: item.dataYear,
+    domainFacts: item.domainFacts,
+    conceptDefinition: item.conceptDefinition,
     htmlBody: '',
     byteSize: 0,
     generatedAt: new Date().toISOString(),
@@ -855,6 +906,30 @@ export function rebuildArticleHtml(
     </aside>`
     : '';
 
+  const parentRef = article.parentArticleId ? getArticleByIdAny(article.parentArticleId) : undefined;
+  const childRefs = (article.childArticleIds ?? [])
+    .map((cid) => getArticleByIdAny(cid))
+    .filter((c): c is ArticleCatalogItem => Boolean(c));
+
+  const hierarchyHtml =
+    parentRef || childRefs.length > 0
+      ? `<nav class="osi-hierarchy">
+      ${parentRef ? `<p><strong>Artikel Induk (Umum):</strong> <a href="article-${parentRef.id}.html">${escapeHtml(parentRef.id)} — ${escapeHtml(parentRef.title)}</a></p>` : ''}
+      ${childRefs.length > 0 ? `<p><strong>Artikel Turunan Khusus:</strong> ${childRefs.slice(0, 12).map((ch) => `<a href="article-${ch.id}.html">${escapeHtml(ch.id)} — ${escapeHtml(ch.title)}</a>`).join(' · ')}</p>` : ''}
+    </nav>`
+      : '';
+
+  const definitionHtml = article.conceptDefinition
+    ? `<section class="osi-definition">
+      <h2>Definisi Konsep</h2>
+      <p>${injectWikiLinksHtml(article.conceptDefinition, article.id, 4, customLinks)}</p>
+    </section>`
+    : '';
+
+  const showSvgPlate = Boolean(
+    svgPlatePath && cat && isSvgPlateRelevant(cat, article.title, wiki, svgPlatePath)
+  );
+
   const mediaFiguresHtml = [
     photo
       ? `<figure>
@@ -862,7 +937,7 @@ export function rebuildArticleHtml(
       <figcaption><strong>[${escapeHtml(photo.origin)}]</strong> ${escapeHtml(photo.caption)} (${escapeHtml(photo.license)})</figcaption>
     </figure>`
       : `<div class="osi-meta" style="padding:12px;border:1px dashed var(--border);border-radius:8px;">Status Gambar Objek: <strong>IMAGE_MISSING</strong> — Foto asli spesifik belum tersedia agar tidak menampilkan gambar yang keliru.</div>`,
-    svgPlatePath
+    showSvgPlate && svgPlatePath
       ? `<figure>
       <img src="../assets/images/${svgPlatePath.split('/').pop()}" alt="Diagram Skematis ${escapeHtml(article.title)}" />
       <figcaption>Diagram Skematis Kategori (Bukan Foto Spesies): ${escapeHtml(article.categoryName)} — Sumber: ${escapeHtml(cat?.imageSource ?? article.illustration.source)} (${escapeHtml(cat?.imageLicense ?? article.illustration.license)})</figcaption>
@@ -891,7 +966,9 @@ export function rebuildArticleHtml(
     <p class="osi-meta">${escapeHtml(article.categoryName)} · Artikel #${article.id} · Versi ${article.version ?? 1} · Status ${article.verificationStatus ?? 'NOT_CHECKED'}</p>
     <h1>${escapeHtml(article.title)}</h1>
     <p class="osi-summary">${injectWikiLinksHtml(article.shortDescription, article.id, 3, customLinks)}</p>
+    ${hierarchyHtml}
   </header>
+  ${definitionHtml}
   ${infoboxHtml}
 
   <section id="tujuan-pembelajaran">

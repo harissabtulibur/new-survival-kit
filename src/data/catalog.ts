@@ -24,6 +24,7 @@ import { CATALOG_UNIVERSAL, UNIVERSAL_ITEM_EXTRAS } from './catalogUniversal';
 import { CATALOG_EXPANDED_FAUNA, EXPANDED_FAUNA_EXTRAS } from './catalogExpandedFauna';
 import { CATALOG_EXPANDED_FLORA, EXPANDED_FLORA_EXTRAS } from './catalogExpandedFlora';
 import { CATALOG_EXPANDED_UNIVERSAL, EXPANDED_UNIVERSAL_EXTRAS } from './catalogExpandedUniversal';
+import { ENCYCLOPEDIA_EXTRAS, ENCYCLOPEDIA_TUPLES } from './encyclopedia';
 import { ArticleCatalogItem, ImageMetadataRecord, WikiSpeciesMeta } from '../types/survival';
 
 function slugify(text: string): string {
@@ -165,21 +166,25 @@ const RAW_ALL: RawCatalogTuple[] = [
   ...CATALOG_EXPANDED_FAUNA,
   ...CATALOG_EXPANDED_FLORA,
   ...CATALOG_EXPANDED_UNIVERSAL,
+  ...ENCYCLOPEDIA_TUPLES,
 ];
 
 const ALL_ITEM_EXTRAS = new Map<
   string,
   {
     dataYear?: string;
-    articleKind?: 'general' | 'specific';
+    articleKind?: 'general' | 'specific' | 'list' | 'history' | 'location' | 'humanities';
     parentArticleId?: string;
     wikiMeta?: WikiSpeciesMeta;
+    conceptDefinition?: string;
+    domainFacts?: { label: string; value: string }[];
   }
 >([
   ...UNIVERSAL_ITEM_EXTRAS.entries(),
   ...EXPANDED_FAUNA_EXTRAS.entries(),
   ...EXPANDED_FLORA_EXTRAS.entries(),
   ...EXPANDED_UNIVERSAL_EXTRAS.entries(),
+  ...ENCYCLOPEDIA_EXTRAS.entries(),
 ]);
 
 const WIKI_META_BY_ID = new Map<string, WikiSpeciesMeta>([
@@ -275,6 +280,8 @@ export const ARTICLE_CATALOG: ArticleCatalogItem[] = RAW_ALL.map(
       dataYear: itemExtra?.dataYear,
       articleKind: itemExtra?.articleKind,
       parentArticleId: itemExtra?.parentArticleId,
+      conceptDefinition: itemExtra?.conceptDefinition,
+      domainFacts: itemExtra?.domainFacts,
     };
   }
 );

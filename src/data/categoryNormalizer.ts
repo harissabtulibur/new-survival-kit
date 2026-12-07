@@ -146,16 +146,16 @@ const CATEGORY_ALIASES = new Map<number, string[]>([
   [344, ['Mamalia Kaki 4 Herbivora 001', 'Rusa', 'Rusa Bawean', 'Kijang', 'Kancil', 'Jerapah']],
   [411, ['Mamalia Kaki 4 Herbivora 002', 'Badak', 'Gajah Afrika', 'Zebra', 'Kuda Nil', 'Unta']],
   [412, ['Mamalia Kaki 4 Herbivora 003', 'Kuda Lokal', 'Sapi', 'Domba', 'Kelinci']],
-  [413, ['Marsupial 001', 'Kuskus', 'Walabi', 'Kanguru Pohon', 'Koala']],
+  [413, ['Marsupial', 'Kuskus', 'Walabi', 'Kanguru Pohon', 'Koala']],
   [414, ['Karnivora Kecil 002', 'Kucing Bakau', 'Ajag', 'Serigala', 'Cheetah']],
-  [415, ['Omnivora Darat 001', 'Trenggiling', 'Babi Hutan', 'Babirusa']],
+  [415, ['Omnivora Darat', 'Trenggiling', 'Babi Hutan', 'Babirusa']],
   [416, ['Burung Pemangsa Karnivora 002', 'Alap-alap Kawah', 'Osprey', 'Kondor']],
   [417, ['Burung Pemakan Serangga 002', 'Pelatuk', 'Kirik-kirik', 'Prenjak', 'Srigunting']],
-  [418, ['Burung Pemakan Nektar 001', 'Nektarivora', 'Burung Madu', 'Kolibri']],
+  [418, ['Burung Pemakan Nektar', 'Nektarivora', 'Burung Madu', 'Kolibri']],
   [419, ['Burung Laut & Penguin 002', 'Albatros', 'Flamingo', 'Penguin']],
   [420, ['Tumbuhan Perkebunan Rakyat 002', 'Karet', 'Kelapa', 'Tebu', 'Cengkih', 'Pala']],
   [421, ['Tumbuhan Perkebunan Rakyat 003', 'Nilam', 'Serai Wangi', 'Aren', 'Jambu Mete']],
-  [422, ['Minuman Herbal 001', 'Wedang Secang', 'Teh Kelor', 'Teh Rosela', 'Bir Pletok']],
+  [422, ['Minuman Herbal', 'Wedang Secang', 'Teh Kelor', 'Teh Rosela', 'Bir Pletok']],
 ]);
 
 /**

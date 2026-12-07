@@ -39,7 +39,7 @@ import {
   POPULAR_ARTICLE_IDS,
   RECOMMENDED_ARTICLE_IDS,
 } from './data/catalog';
-import { CATEGORIES, LOCAL_IMAGES } from './data/categories';
+import { CATEGORIES, isSvgPlateRelevant, LOCAL_IMAGES } from './data/categories';
 import {
   ALL_NORMALIZED_DOMAINS,
   buildNormalizedCategories,
@@ -540,11 +540,14 @@ export default function App() {
   const navigateTo = useCallback(
     (nextView: ActiveView, openInNewTab = false) => {
       const url = nextView === 'browser' ? settings.browserHomeUrl : undefined;
-      const perform = () =>
+      const perform = () => {
+        setSidebarCollapsed(true);
+        setMobileSidebarOpen(false);
         pushTabEntry(
           { view: nextView, url, title: getEntryTitle({ view: nextView, title: '', url }) },
           openInNewTab
         );
+      };
       if (openInNewTab) perform();
       else runWithUnsavedGuard(perform);
     },
@@ -586,6 +589,8 @@ export default function App() {
       const perform = () => {
         recordVisitHistory(item);
         setShowHomeAutocomplete(false);
+        setSidebarCollapsed(true);
+        setMobileSidebarOpen(false);
         pushTabEntry(
           {
             view: 'article',
@@ -604,7 +609,9 @@ export default function App() {
   const openCategory = useCallback(
     (categoryId: number, openInNewTab = false) => {
       const cat = getCategoryByIdAny(categoryId);
-      const perform = () =>
+      const perform = () => {
+        setSidebarCollapsed(true);
+        setMobileSidebarOpen(false);
         pushTabEntry(
           {
             view: 'category-detail',
@@ -613,6 +620,7 @@ export default function App() {
           },
           openInNewTab
         );
+      };
       if (openInNewTab) perform();
       else runWithUnsavedGuard(perform);
     },
@@ -1439,6 +1447,7 @@ export default function App() {
         onCloseMobile={() => setMobileSidebarOpen(false)}
         onOpenMobile={() => setMobileSidebarOpen(true)}
         onNavigate={(v) => navigateTo(v)}
+        onAutoHide={() => setSidebarCollapsed(true)}
         onToggleTheme={() =>
           handleUpdateSettings({
             ...settings,
@@ -2332,7 +2341,17 @@ export default function App() {
                               <span>Kecocokan: {matchedFields.join(', ')}</span>
                             )}
                             <span className="font-mono">
-                              · {hasPhoto ? article.photoOrigin ?? 'Foto' : 'IMAGE_MISSING (Diagram SVG)'}
+                              ·{' '}
+                              {hasPhoto
+                                ? article.photoOrigin ?? 'Foto'
+                                : isSvgPlateRelevant(
+                                      getCategoryByIdAny(article.categoryId) ?? CATEGORIES[0],
+                                      art?.title ?? article.title,
+                                      article.wikiMeta,
+                                      article.svgImage
+                                    )
+                                  ? 'IMAGE_MISSING (Diagram SVG)'
+                                  : 'IMAGE_MISSING'}
                             </span>
                           </div>
                         </button>
@@ -2750,6 +2769,10 @@ interface ArticleCardProps {
 
 const ArticleCard: React.FC<ArticleCardProps> = ({ item, content, status, onOpen }) => {
   const hasPhoto = Boolean(content?.photo?.imagePath ?? item.photoImage);
+  const cat = getCategoryByIdAny(item.categoryId) ?? CATEGORIES[0];
+  const svgShown =
+    !hasPhoto &&
+    isSvgPlateRelevant(cat, content?.title ?? item.title, item.wikiMeta, item.svgImage);
   return (
     <button
       type="button"
@@ -2784,7 +2807,8 @@ const ArticleCard: React.FC<ArticleCardProps> = ({ item, content, status, onOpen
       </div>
       <div className="flex items-center justify-between pt-3 border-t border-stone-100 dark:border-stone-900 text-xs text-stone-500 dark:text-stone-400">
         <span>
-          {item.difficulty} · {hasPhoto ? (item.photoOrigin ?? 'Foto') : 'IMAGE_MISSING · SVG'}
+          {item.difficulty} ·{' '}
+          {hasPhoto ? item.photoOrigin ?? 'Foto' : svgShown ? 'IMAGE_MISSING · SVG' : 'IMAGE_MISSING'}
         </span>
         <span className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-400 font-medium">
           <BookOpen className="w-3.5 h-3.5" />

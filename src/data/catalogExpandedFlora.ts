@@ -634,7 +634,7 @@ export const EXPANDED_FLORA_EXTRAS = new Map<
   string,
   {
     dataYear?: string;
-    articleKind?: 'general' | 'specific';
+    articleKind?: 'general' | 'specific' | 'list' | 'history' | 'location' | 'humanities';
     parentArticleId?: string;
     wikiMeta?: WikiSpeciesMeta;
   }

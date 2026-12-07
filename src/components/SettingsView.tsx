@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Database,
   Download,
   Globe,
@@ -68,6 +70,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [draftVersion, setDraftVersion] = useState(0);
   const [newBmTitle, setNewBmTitle] = useState('');
   const [newBmUrl, setNewBmUrl] = useState('');
+  const [showBookmarksList, setShowBookmarksList] = useState(false);
 
   const storage = useMemo(
     () =>
@@ -581,61 +584,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs text-stone-500 dark:text-stone-400">
-              Kelola Bookmark Browser ({settings.browserBookmarks.length})
-            </label>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                placeholder="Nama situs"
-                value={newBmTitle}
-                onChange={(e) => setNewBmTitle(e.target.value)}
-                className="w-1/3 px-2.5 py-1.5 text-xs rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900"
-              />
-              <input
-                type="text"
-                placeholder="https://..."
-                value={newBmUrl}
-                onChange={(e) => setNewBmUrl(e.target.value)}
-                className="flex-1 px-2.5 py-1.5 text-xs font-mono rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newBmTitle.trim() || !/^https?:\/\//i.test(newBmUrl.trim())) return;
-                  patch('browserBookmarks', [
-                    ...settings.browserBookmarks,
-                    { title: newBmTitle.trim(), url: newBmUrl.trim() },
-                  ]);
-                  setNewBmTitle('');
-                  setNewBmUrl('');
-                }}
-                className="px-2.5 py-1.5 text-xs rounded bg-emerald-900 text-white"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <ul className="divide-y divide-stone-100 dark:divide-stone-900 max-h-28 overflow-y-auto text-xs">
-              {settings.browserBookmarks.map((bm) => (
-                <li key={bm.url} className="py-1 flex items-center justify-between gap-2">
-                  <span className="truncate">
-                    {bm.title} <span className="font-mono text-stone-400">({bm.url})</span>
-                  </span>
+            <button
+              type="button"
+              onClick={() => setShowBookmarksList((v) => !v)}
+              aria-expanded={showBookmarksList}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/60 text-xs font-medium text-stone-700 dark:text-stone-300 hover:border-emerald-700"
+            >
+              <span>Kelola Bookmark Browser ({settings.browserBookmarks.length})</span>
+              {showBookmarksList ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+            {showBookmarksList && (
+              <div className="space-y-2 pt-1">
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    placeholder="Nama situs"
+                    value={newBmTitle}
+                    onChange={(e) => setNewBmTitle(e.target.value)}
+                    className="w-1/3 px-2.5 py-1.5 text-xs rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900"
+                  />
+                  <input
+                    type="text"
+                    placeholder="https://..."
+                    value={newBmUrl}
+                    onChange={(e) => setNewBmUrl(e.target.value)}
+                    className="flex-1 px-2.5 py-1.5 text-xs font-mono rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900"
+                  />
                   <button
                     type="button"
-                    onClick={() =>
-                      patch(
-                        'browserBookmarks',
-                        settings.browserBookmarks.filter((b) => b.url !== bm.url)
-                      )
-                    }
-                    className="text-stone-400 hover:text-rose-600 shrink-0"
+                    onClick={() => {
+                      if (!newBmTitle.trim() || !/^https?:\/\//i.test(newBmUrl.trim())) return;
+                      patch('browserBookmarks', [
+                        ...settings.browserBookmarks,
+                        { title: newBmTitle.trim(), url: newBmUrl.trim() },
+                      ]);
+                      setNewBmTitle('');
+                      setNewBmUrl('');
+                    }}
+                    className="px-2.5 py-1.5 text-xs rounded bg-emerald-900 text-white"
                   >
-                    <Trash2 className="w-3 h-3" />
+                    <Plus className="w-3.5 h-3.5" />
                   </button>
-                </li>
-              ))}
-            </ul>
+                </div>
+                <ul className="divide-y divide-stone-100 dark:divide-stone-900 max-h-28 overflow-y-auto text-xs">
+                  {settings.browserBookmarks.map((bm) => (
+                    <li key={bm.url} className="py-1 flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        {bm.title} <span className="font-mono text-stone-400">({bm.url})</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patch(
+                            'browserBookmarks',
+                            settings.browserBookmarks.filter((b) => b.url !== bm.url)
+                          )
+                        }
+                        className="text-stone-400 hover:text-rose-600 shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         </div>
       </section>

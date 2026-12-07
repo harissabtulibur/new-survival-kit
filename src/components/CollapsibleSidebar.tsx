@@ -27,6 +27,7 @@ interface CollapsibleSidebarProps {
   onCloseMobile: () => void;
   onOpenMobile: () => void;
   onNavigate: (view: ActiveView) => void;
+  onAutoHide?: () => void;
   onToggleTheme: () => void;
 }
 
@@ -54,10 +55,17 @@ export const CollapsibleSidebar: React.FC<CollapsibleSidebarProps> = ({
   onCloseMobile,
   onOpenMobile,
   onNavigate,
+  onAutoHide,
   onToggleTheme,
 }) => {
   const isViewMatch = (itemId: ActiveView) =>
     activeView === itemId || (itemId === 'categories' && activeView === 'category-detail');
+
+  const handleSelectNav = (targetView: ActiveView) => {
+    onNavigate(targetView);
+    onAutoHide?.();
+    onCloseMobile();
+  };
 
   const renderNavContent = (isCompact: boolean) => (
     <div className="flex flex-col h-full">
@@ -66,10 +74,7 @@ export const CollapsibleSidebar: React.FC<CollapsibleSidebarProps> = ({
         {!isCompact && (
           <button
             type="button"
-            onClick={() => {
-              onNavigate('home');
-              onCloseMobile();
-            }}
+            onClick={() => handleSelectNav('home')}
             className="flex items-center gap-2 min-w-0 text-left"
           >
             <span className="w-7 h-7 rounded-lg bg-emerald-900 dark:bg-emerald-700 text-white flex items-center justify-center shrink-0">
@@ -102,10 +107,7 @@ export const CollapsibleSidebar: React.FC<CollapsibleSidebarProps> = ({
       <div className="px-2 pt-3 pb-1">
         <button
           type="button"
-          onClick={() => {
-            onNavigate('home');
-            onCloseMobile();
-          }}
+          onClick={() => handleSelectNav('home')}
           title="Beranda Pencarian"
           className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm transition-colors ${
             activeView === 'home'
@@ -127,10 +129,7 @@ export const CollapsibleSidebar: React.FC<CollapsibleSidebarProps> = ({
             <button
               key={item.id}
               type="button"
-              onClick={() => {
-                onNavigate(item.id);
-                onCloseMobile();
-              }}
+              onClick={() => handleSelectNav(item.id)}
               title={item.label}
               className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm transition-colors ${
                 active
