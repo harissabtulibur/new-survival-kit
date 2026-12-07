@@ -391,17 +391,27 @@ function renderSearchResultsHtml(
       ? `<div class="img-grid">${hits
           .map(
             (h) => `
-        <a class="img-card" href="${escapeHtml(h.url)}">
-          ${
-            h.thumbnailUrl
-              ? `<img src="/api/browser-proxy?url=${encodeURIComponent(h.thumbnailUrl)}" alt="${escapeHtml(h.title)}" loading="lazy" />`
-              : ''
-          }
+        <div class="img-card">
+          <a class="img-thumb-link" href="${escapeHtml(h.url)}">
+            ${
+              h.thumbnailUrl
+                ? `<img src="/api/browser-proxy?url=${encodeURIComponent(h.thumbnailUrl)}" alt="${escapeHtml(h.title)}" loading="lazy" />`
+                : ''
+            }
+          </a>
           <div class="img-cap">
             <div class="img-title">${escapeHtml(h.title)}</div>
             <div class="img-src">${escapeHtml(h.source)}</div>
+            <div class="img-actions">
+              ${
+                h.thumbnailUrl
+                  ? `<button type="button" class="btn-attach" data-img="${escapeHtml(h.thumbnailUrl)}" data-src="${escapeHtml(h.url)}" data-title="${escapeHtml(h.title)}" data-source="${escapeHtml(h.source)}">Pasang ke Artikel</button>`
+                  : ''
+              }
+              <a class="btn-open" href="${escapeHtml(h.url)}">Buka Sumber</a>
+            </div>
           </div>
-        </a>`
+        </div>`
           )
           .join('\n')}</div>`
       : hits
@@ -423,35 +433,40 @@ function renderSearchResultsHtml(
 <title>${isImages ? 'Gambar: ' : 'Penelusuran Web: '}${safeQuery}</title>
 <style>
   body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #fff; color: #1c1917; }
-  header { position: sticky; top: 0; background: #fafaf9; border-bottom: 1px solid #e7e5e4; padding: 12px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; z-index: 10; }
-  .brand { font-weight: 700; font-size: 17px; color: #14532d; letter-spacing: -0.02em; text-decoration: none; }
-  form { flex: 1; min-width: 240px; display: flex; gap: 8px; max-width: 600px; }
-  input[type="text"] { flex: 1; padding: 8px 14px; border: 1px solid #d6d3d1; border-radius: 999px; font-size: 14px; outline: none; }
+  header { position: sticky; top: 0; background: #fafaf9; border-bottom: 1px solid #e7e5e4; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; z-index: 10; }
+  .brand { font-weight: 700; font-size: 16px; color: #14532d; letter-spacing: -0.02em; text-decoration: none; }
+  form { flex: 1; min-width: 200px; display: flex; gap: 6px; max-width: 600px; }
+  input[type="text"] { flex: 1; padding: 8px 12px; border: 1px solid #d6d3d1; border-radius: 999px; font-size: 14px; outline: none; }
   input[type="text"]:focus { border-color: #15803d; }
-  button { padding: 8px 18px; border-radius: 999px; border: none; background: #14532d; color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
-  .tab { font-size: 12px; color: #44403c; text-decoration: none; border: 1px solid #d6d3d1; padding: 6px 11px; border-radius: 8px; background: #fff; }
+  button { padding: 8px 16px; border-radius: 999px; border: none; background: #14532d; color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
+  .tab { font-size: 12px; color: #44403c; text-decoration: none; border: 1px solid #d6d3d1; padding: 6px 10px; border-radius: 8px; background: #fff; }
   .tab.active { background: #ecfdf5; border-color: #15803d; color: #14532d; font-weight: 600; }
-  main { max-width: 960px; margin: 0 auto; padding: 18px 20px 44px; }
-  .info { font-size: 12px; color: #57534e; margin-bottom: 16px; }
-  .card { margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid #f5f5f4; max-width: 760px; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px 14px 44px; }
+  .info { font-size: 12px; color: #57534e; margin-bottom: 14px; }
+  .card { margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid #f5f5f4; max-width: 760px; }
   .meta { font-size: 12px; color: #15803d; margin-bottom: 4px; word-break: break-all; }
   .meta span { color: #78716c; }
   .title { font-size: 17px; font-weight: 600; color: #1d4ed8; text-decoration: none; display: inline-block; margin-bottom: 4px; }
   .title:hover { text-decoration: underline; }
   .snippet { margin: 0; font-size: 13.5px; line-height: 1.55; color: #44403c; }
-  .img-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
-  .img-card { border: 1px solid #e7e5e4; border-radius: 10px; overflow: hidden; text-decoration: none; color: inherit; background: #fff; display: flex; flex-direction: column; }
+  .img-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 12px; }
+  .img-card { border: 1px solid #e7e5e4; border-radius: 10px; overflow: hidden; background: #fff; display: flex; flex-direction: column; }
   .img-card:hover { border-color: #15803d; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
-  .img-card img { width: 100%; height: 160px; object-fit: cover; background: #f5f5f4; }
-  .img-cap { padding: 10px; }
-  .img-title { font-size: 13px; font-weight: 600; color: #1c1917; margin-bottom: 3px; line-height: 1.35; }
+  .img-thumb-link { display: block; text-decoration: none; }
+  .img-card img { width: 100%; height: 150px; object-fit: cover; background: #f5f5f4; display: block; }
+  .img-cap { padding: 10px; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+  .img-title { font-size: 12.5px; font-weight: 600; color: #1c1917; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .img-src { font-size: 11px; color: #15803d; }
+  .img-actions { margin-top: auto; display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+  .btn-attach { width: 100%; padding: 7px 10px; border-radius: 8px; border: none; background: #14532d; color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .btn-attach:hover { background: #166534; }
+  .btn-open { display: block; text-align: center; font-size: 11.5px; color: #44403c; text-decoration: none; border: 1px solid #d6d3d1; padding: 5px 8px; border-radius: 8px; background: #fafaf9; }
   .empty { padding: 24px; border: 1px solid #e7e5e4; border-radius: 12px; background: #fafaf9; color: #57534e; }
 </style>
 </head>
 <body>
   <header>
-    <a class="brand" href="https://www.google.com/">Google Proxy</a>
+    <a class="brand" href="https://www.google.com/">Pencarian Web</a>
     <form action="https://www.google.com/search" method="GET">
       ${isImages ? '<input type="hidden" name="tbm" value="isch" />' : ''}
       <input type="text" name="q" value="${safeQuery}" placeholder="Cari di web..." />
@@ -462,7 +477,7 @@ function renderSearchResultsHtml(
     <a class="tab" href="${safeGoogleUrl}" target="_blank" rel="noopener noreferrer">Tab Eksternal ↗</a>
   </header>
   <main>
-    <div class="info">Menampilkan ${hits.length} hasil ${isImages ? 'gambar' : 'web'} langsung untuk <strong>&ldquo;${safeQuery}&rdquo;</strong> — klik kartu mana saja untuk membukanya di browser aplikasi.</div>
+    <div class="info">Menampilkan ${hits.length} hasil ${isImages ? 'gambar' : 'web'} langsung untuk <strong>&ldquo;${safeQuery}&rdquo;</strong>${isImages ? ' — klik &ldquo;Pasang ke Artikel&rdquo; untuk unduh &amp; simpan otomatis.' : ' — klik tautan untuk membuka di browser aplikasi.'}</div>
     ${bodyContent}
   </main>
 </body>
@@ -495,6 +510,25 @@ function buildIframeBridgeScript(baseHref: string): string {
     } catch (err) {}
   }
   document.addEventListener('click', function(e) {
+    var btn = e.target && e.target.closest ? e.target.closest('button.btn-attach[data-img]') : null;
+    if (btn) {
+      e.preventDefault();
+      e.stopPropagation();
+      btn.textContent = 'Menyimpan...';
+      btn.disabled = true;
+      window.parent.postMessage({
+        type: 'OSI_SAVE_IMAGE_TO_ARTICLE',
+        imageUrl: btn.getAttribute('data-img') || '',
+        sourceUrl: btn.getAttribute('data-src') || BASE_URL,
+        title: btn.getAttribute('data-title') || 'Gambar Web',
+        source: btn.getAttribute('data-source') || 'Web'
+      }, '*');
+      setTimeout(function() {
+        btn.textContent = 'Terkirim ke Artikel';
+        btn.disabled = false;
+      }, 1200);
+      return;
+    }
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;
     if (a.getAttribute('target') === '_blank') return;
@@ -542,7 +576,7 @@ function buildIframeBridgeScript(baseHref: string): string {
 </script>`;
 }
 
-function rewriteProxiedHtml(rawHtml: string, finalUrl: string): string {
+function rewriteProxiedHtml(rawHtml: string, finalUrl: string, injectBaseTag = true): string {
   let html = rawHtml
     .replace(/<meta[^>]+http-equiv=["']?(?:Content-Security-Policy|X-Frame-Options)[^>]*>/gi, '')
     .replace(
@@ -558,12 +592,14 @@ function rewriteProxiedHtml(rawHtml: string, finalUrl: string): string {
     )
     .replace(/\btarget=(["'])(?:_top|_parent)\1/gi, 'target=$1_self$1');
 
-  const safeBaseAttr = escapeHtml(finalUrl);
-  const baseTag = `<base href="${safeBaseAttr}">`;
-  if (/<head[^>]*>/i.test(html)) {
-    html = html.replace(/<head[^>]*>/i, (m) => `${m}\n${baseTag}`);
-  } else {
-    html = `${baseTag}\n${html}`;
+  if (injectBaseTag) {
+    const safeBaseAttr = escapeHtml(finalUrl);
+    const baseTag = `<base href="${safeBaseAttr}">`;
+    if (/<head[^>]*>/i.test(html)) {
+      html = html.replace(/<head[^>]*>/i, (m) => `${m}\n${baseTag}`);
+    } else {
+      html = `${baseTag}\n${html}`;
+    }
   }
 
   const bridge = buildIframeBridgeScript(finalUrl);
@@ -575,15 +611,96 @@ function rewriteProxiedHtml(rawHtml: string, finalUrl: string): string {
   return html;
 }
 
+function setCrossOriginProxyHeaders(res: express.Response): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.removeHeader('X-Frame-Options');
+  res.removeHeader('Content-Security-Policy');
+}
+
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, proxy: true });
+    setCrossOriginProxyHeaders(res);
+    res.json({ ok: true, proxy: true, platform: 'express' });
+  });
+
+  app.get('/api/web-search', async (req, res) => {
+    setCrossOriginProxyHeaders(res);
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const isImages = req.query.images === '1' || req.query.images === 'true';
+    if (!query) {
+      res.status(400).json({ ok: false, error: 'Parameter q wajib diisi.' });
+      return;
+    }
+    try {
+      const hits = await fetchLiveSearchResults(query, isImages);
+      res.json({ ok: true, query, isImages, hits });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Gagal mengambil hasil pencarian web.',
+        hits: [],
+      });
+    }
+  });
+
+  app.get('/api/fetch-image', async (req, res) => {
+    setCrossOriginProxyHeaders(res);
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl) {
+      res.status(400).json({ ok: false, error: 'Parameter url wajib diisi.' });
+      return;
+    }
+    try {
+      const targetUrl = await assertSafePublicHttpUrl(rawUrl);
+      const upstream = await fetch(targetUrl.toString(), {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'image/webp,image/png,image/jpeg,image/*,*/*;q=0.8',
+          Referer: targetUrl.origin + '/',
+        },
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).json({
+          ok: false,
+          error: `Server sumber mengembalikan HTTP ${upstream.status}`,
+        });
+        return;
+      }
+      const finalUrl = upstream.url || targetUrl.toString();
+      await assertSafePublicHttpUrl(finalUrl);
+      const contentType = (upstream.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+      if (!contentType.startsWith('image/') && contentType !== 'application/octet-stream') {
+        res.status(415).json({
+          ok: false,
+          error: `URL mengembalikan "${contentType}", bukan file gambar.`,
+        });
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.byteLength > MAX_PROXY_BYTES) {
+        res.status(413).json({ ok: false, error: 'Ukuran gambar melebihi batas 8 MB.' });
+        return;
+      }
+      const mimeType = contentType.startsWith('image/') ? contentType : 'image/jpeg';
+      const dataUrl = `data:${mimeType};base64,${buf.toString('base64')}`;
+      res.json({ ok: true, mimeType, dataUrl, byteSize: buf.byteLength });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Gagal mengunduh gambar.',
+      });
+    }
   });
 
   app.get('/api/browser-proxy', async (req, res) => {
+    setCrossOriginProxyHeaders(res);
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     if (!rawUrl) {
       res.status(400).send('Parameter url wajib diisi.');
@@ -604,7 +721,8 @@ async function startServer() {
       if (isGoogleHost && !qParam && (targetUrl.pathname === '/' || targetUrl.pathname === '/webhp' || targetUrl.pathname === '/imghp')) {
         const portalHtml = rewriteProxiedHtml(
           renderGooglePortalHtml(isImagesMode, targetUrl.toString()),
-          targetUrl.toString()
+          targetUrl.toString(),
+          false
         );
         res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(portalHtml);
         return;
@@ -614,7 +732,7 @@ async function startServer() {
         const query = qParam || 'Indonesia';
         const hits = await fetchLiveSearchResults(query, isImagesMode);
         const searchPageHtml = renderSearchResultsHtml(query, hits, targetUrl.toString(), isImagesMode);
-        const rewritten = rewriteProxiedHtml(searchPageHtml, targetUrl.toString());
+        const rewritten = rewriteProxiedHtml(searchPageHtml, targetUrl.toString(), false);
         res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(rewritten);
         return;
       }

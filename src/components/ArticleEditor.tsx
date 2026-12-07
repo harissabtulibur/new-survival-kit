@@ -27,6 +27,7 @@ import {
 } from '../services/catalogRegistry';
 import {
   buildGoogleImagesSearchUrl,
+  buildRelevantImageFilename,
   buildStoredImageAsset,
   buildWikimediaCommonsSearchUrl,
   compressFileToWebpWithThumbnail,
@@ -316,9 +317,14 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
     if (!file) return;
     try {
       const pair = await compressFileToWebpWithThumbnail(file);
+      const relevantFilename = buildRelevantImageFilename(
+        catalogItem.id,
+        title || catalogItem.title,
+        catalogItem.wikiMeta?.latinName
+      );
       const asset = buildStoredImageAsset({
         pair,
-        filename: `${file.name.replace(/\.[^.]+$/, '')}.webp`,
+        filename: relevantFilename,
         articleId: catalogItem.id,
         sourceName: photoSourceName || 'Unggahan Lokal Pengguna',
         sourceUrl: photoPageUrl,
@@ -368,9 +374,14 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
           return 'Sumber Web';
         }
       })();
+      const relevantFilename = buildRelevantImageFilename(
+        catalogItem.id,
+        title || catalogItem.title,
+        catalogItem.wikiMeta?.latinName
+      );
       const asset = buildStoredImageAsset({
         pair: res.result,
-        filename: `web-${catalogItem.id}.webp`,
+        filename: relevantFilename,
         articleId: catalogItem.id,
         sourceName: photoSourceName || hostname,
         sourceUrl: url,
@@ -457,12 +468,17 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
           }
         : undefined;
 
+    const relevantFilename = buildRelevantImageFilename(
+      catalogItem.id,
+      title || catalogItem.title,
+      catalogItem.wikiMeta?.latinName
+    );
     const nextImageRecord: ImageMetadataRecord = nextPhoto
       ? {
           imageId: content.imageRecord?.imageId ?? `img-${catalogItem.id}-manual`,
           articleId: catalogItem.id,
           filename: photoPath.startsWith('data:')
-            ? `upload-${catalogItem.id}.webp`
+            ? relevantFilename
             : photoPath.split('/').pop() ?? '',
           objectDepicted: objectDepicted || title,
           caption: photoCaption || title,

@@ -640,7 +640,8 @@ export function escapeHtml(str: string): string {
 
 export function compileArticleContent(
   item: ArticleCatalogItem,
-  mode: 'preloaded' | 'offline-engine' | 'ai-assisted' = 'offline-engine'
+  mode: 'preloaded' | 'offline-engine' | 'ai-assisted' = 'offline-engine',
+  options?: { skipHtmlBody?: boolean }
 ): ArticleSectionContent {
   const cat = getCategoryByIdAny(item.categoryId) ?? CATEGORIES[0];
   const tpl = getCategoryTemplate(item.categoryId);
@@ -860,6 +861,10 @@ export function compileArticleContent(
     validated: true,
     validationIssues: [],
   };
+
+  if (options?.skipHtmlBody) {
+    return draftArticle;
+  }
 
   return rebuildArticleHtml(draftArticle, item);
 }

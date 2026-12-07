@@ -29,7 +29,7 @@ const STORE_CUSTOM_CATEGORIES = 'custom_categories';
 const STORE_IMAGES = 'stored_images';
 
 const MAX_8GB_BYTES = 8 * 1024 * 1024 * 1024; // 8 GB
-const UPGRADE_FLAG_KEY = 'osi_v9_230_expanded';
+const UPGRADE_FLAG_KEY = 'osi_v10_lite_4gb_ram';
 const SETTINGS_STORAGE_KEY = 'osi_app_settings_v2';
 const TABS_SESSION_KEY = 'osi_browser_tabs_v2';
 
@@ -492,25 +492,81 @@ export async function saveCheckpoint(checkpoint: BatchCheckpoint): Promise<void>
 }
 
 export async function initializeLibraryStorage(
-  seedMode: 'all' | 'batch1' = 'all'
+  seedMode: 'all' | 'batch1' = 'batch1'
 ): Promise<{
   articles: Map<string, ArticleSectionContent>;
   checkpoint: BatchCheckpoint;
 }> {
+  let liteCompacted = false;
+  try {
+    liteCompacted = localStorage.getItem(UPGRADE_FLAG_KEY) === '1';
+  } catch {
+    liteCompacted = false;
+  }
+
+  // On 4GB RAM Android upgrade from v2.3.0, prune heavy unedited SYSTEM articles from IndexedDB
+  // while preserving all MANUAL_EDIT, user-created, custom-photo, and Batch 1 articles.
+  if (!liteCompacted && seedMode === 'batch1') {
+    try {
+      const db = await openDb();
+      const batch1Ids = new Set(
+        (CATEGORY_STATS.get(1)?.items ?? ARTICLE_CATALOG.slice(0, 30)).map((i) => i.id)
+      );
+      const staleIds = await new Promise<string[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_ARTICLES, 'readonly');
+        const store = tx.objectStore(STORE_ARTICLES);
+        const idsToRemove: string[] = [];
+        const req = store.openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) {
+            resolve(idsToRemove);
+            return;
+          }
+          const row = cursor.value as ArticleSectionContent;
+          const isCustom =
+            row.editSource === 'MANUAL_EDIT' ||
+            Boolean(row.isUserCreated) ||
+            Boolean(row.photo?.imagePath?.startsWith('data:')) ||
+            batch1Ids.has(row.id);
+          if (!isCustom) {
+            idsToRemove.push(row.id);
+          }
+          cursor.continue();
+        };
+        req.onerror = () => reject(req.error);
+      });
+
+      if (staleIds.length > 500) {
+        const chunkSize = 500;
+        for (let i = 0; i < staleIds.length; i += chunkSize) {
+          const slice = staleIds.slice(i, i + chunkSize);
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(STORE_ARTICLES, 'readwrite');
+            const store = tx.objectStore(STORE_ARTICLES);
+            for (const id of slice) store.delete(id);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        }
+      }
+      try {
+        localStorage.setItem(UPGRADE_FLAG_KEY, '1');
+      } catch {
+        // ignore
+      }
+    } catch {
+      // ignore cursor failure
+    }
+  }
+
   let articles = await getAllGeneratedArticles();
   let checkpoint = await loadCheckpoint();
 
-  let alreadyUpgradedAudit = false;
-  try {
-    alreadyUpgradedAudit = localStorage.getItem(UPGRADE_FLAG_KEY) === '1';
-  } catch {
-    alreadyUpgradedAudit = false;
-  }
+  const needsSeed = articles.size === 0;
+  const needsFullBatchUpgrade = seedMode === 'all' && articles.size < ARTICLE_CATALOG.length;
 
-  const needsFullSeed = articles.size === 0 && !checkpoint;
-  const needsAuditUpgrade = seedMode === 'all' && !alreadyUpgradedAudit;
-
-  if (needsFullSeed || needsAuditUpgrade) {
+  if (needsSeed || needsFullBatchUpgrade) {
     const seedItems =
       seedMode === 'batch1'
         ? CATEGORY_STATS.get(1)?.items ?? ARTICLE_CATALOG.slice(0, 30)
@@ -521,7 +577,7 @@ export async function initializeLibraryStorage(
 
     for (const item of seedItems) {
       const existing = articles.get(item.id);
-      if (existing && existing.editSource === 'MANUAL_EDIT') {
+      if (existing && (existing.editSource === 'MANUAL_EDIT' || existing.photo?.imagePath?.startsWith('data:'))) {
         continue;
       }
       const compiled = compileArticleContent(
@@ -545,12 +601,11 @@ export async function initializeLibraryStorage(
     await saveCheckpoint(checkpoint);
     try {
       localStorage.setItem(UPGRADE_FLAG_KEY, '1');
-      localStorage.setItem('osi_v6_13200', '1');
     } catch {
       // ignore
     }
-  } else if (!checkpoint) {
-    checkpoint = buildCheckpointFromArticles(articles, [], 'paused');
+  } else {
+    checkpoint = buildCheckpointFromArticles(articles, checkpoint?.failedIds ?? [], 'paused');
     await saveCheckpoint(checkpoint);
   }
 

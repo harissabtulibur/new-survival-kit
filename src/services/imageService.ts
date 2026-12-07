@@ -115,6 +115,178 @@ export async function compressFileToWebpWithThumbnail(
   return processImageSourceToWebp(rawDataUrl);
 }
 
+export function buildRelevantImageFilename(
+  articleId: string,
+  title: string,
+  latinName?: string
+): string {
+  const cleanPart = (val: string) =>
+    val
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+  const idSlug = cleanPart(articleId) || 'artikel';
+  let titleSlug = cleanPart(title);
+  if (latinName) {
+    const latinSlug = cleanPart(latinName);
+    if (latinSlug && !titleSlug.includes(latinSlug)) {
+      titleSlug = `${titleSlug}-${latinSlug}`;
+    }
+  }
+  const trimmedTitle = titleSlug.slice(0, 56).replace(/-+$/g, '') || 'ilustrasi';
+  return `${idSlug}-${trimmedTitle}.webp`;
+}
+
+export interface WebImageCandidate {
+  title: string;
+  imageUrl: string;
+  sourceUrl: string;
+  sourceName: string;
+  snippet: string;
+}
+
+export async function searchOnlineImagesForArticle(
+  query: string,
+  limit = 12
+): Promise<WebImageCandidate[]> {
+  const q = query.trim();
+  if (!q) return [];
+
+  const results: WebImageCandidate[] = [];
+  const seen = new Set<string>();
+
+  const addHit = (hit: WebImageCandidate) => {
+    if (!hit.imageUrl || !/^https?:\/\//i.test(hit.imageUrl) || seen.has(hit.imageUrl)) return;
+    seen.add(hit.imageUrl);
+    results.push(hit);
+  };
+
+  const [wikiIdRes, wikiEnRes, commonsRes] = await Promise.allSettled([
+    fetch(
+      `https://id.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${encodeURIComponent(
+        q
+      )}&gsrlimit=6&prop=pageimages|info|extracts&inprop=url&piprop=thumbnail&pithumbsize=640&exintro=1&explaintext=1&exchars=120`
+    ),
+    fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${encodeURIComponent(
+        q
+      )}&gsrlimit=6&prop=pageimages|info|extracts&inprop=url&piprop=thumbnail&pithumbsize=640&exintro=1&explaintext=1&exchars=120`
+    ),
+    fetch(
+      `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
+        q
+      )}&gsrlimit=8&prop=imageinfo&iiprop=url|mime&iiurlwidth=640`
+    ),
+  ]);
+
+  for (const [res, sourceName] of [
+    [wikiIdRes, 'Wikipedia Indonesia'],
+    [wikiEnRes, 'Wikipedia English'],
+  ] as const) {
+    if (res.status === 'fulfilled' && res.value.ok) {
+      try {
+        const data = (await res.value.json()) as {
+          query?: {
+            pages?: Record<
+              string,
+              {
+                title?: string;
+                fullurl?: string;
+                extract?: string;
+                thumbnail?: { source?: string };
+              }
+            >;
+          };
+        };
+        for (const p of Object.values(data.query?.pages ?? {})) {
+          if (!p.thumbnail?.source || !p.fullurl) continue;
+          addHit({
+            title: p.title || q,
+            imageUrl: p.thumbnail.source,
+            sourceUrl: p.fullurl,
+            sourceName,
+            snippet: p.extract || `Foto referensi ${sourceName}`,
+          });
+        }
+      } catch {
+        // ignore JSON parse errors
+      }
+    }
+  }
+
+  if (commonsRes.status === 'fulfilled' && commonsRes.value.ok) {
+    try {
+      const data = (await commonsRes.value.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              title?: string;
+              imageinfo?: Array<{
+                thumburl?: string;
+                url?: string;
+                descriptionurl?: string;
+                mime?: string;
+              }>;
+            }
+          >;
+        };
+      };
+      for (const p of Object.values(data.query?.pages ?? {})) {
+        const info = p.imageinfo?.[0];
+        const mime = (info?.mime || '').toLowerCase();
+        if (!mime.startsWith('image/')) continue;
+        const imgUrl = info?.thumburl || info?.url || '';
+        const srcUrl = info?.descriptionurl || info?.url || imgUrl;
+        if (!imgUrl) continue;
+        addHit({
+          title: (p.title || q).replace(/^File:/i, ''),
+          imageUrl: imgUrl,
+          sourceUrl: srcUrl,
+          sourceName: 'Wikimedia Commons',
+          snippet: 'Media referensi Wikimedia Commons.',
+        });
+      }
+    } catch {
+      // ignore JSON parse errors
+    }
+  }
+
+  return results.slice(0, limit);
+}
+
+async function fetchImageViaLocalProxy(cleanUrl: string): Promise<string | null> {
+  try {
+    const resp = await fetch(`/api/fetch-image?url=${encodeURIComponent(cleanUrl)}`);
+    const ct = resp.headers.get('content-type') || '';
+    if (resp.ok && ct.includes('application/json')) {
+      const data = (await resp.json()) as { ok?: boolean; dataUrl?: string };
+      if (data?.ok && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:')) {
+        return data.dataUrl;
+      }
+    }
+  } catch {
+    // fallback to browser-proxy binary fetch below
+  }
+
+  try {
+    const proxyResp = await fetch(`/api/browser-proxy?url=${encodeURIComponent(cleanUrl)}`);
+    if (proxyResp.ok) {
+      const ct = (proxyResp.headers.get('content-type') || '').toLowerCase();
+      if (ct.startsWith('image/') || ct === 'application/octet-stream') {
+        const blob = await proxyResp.blob();
+        return URL.createObjectURL(blob);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export async function downloadAndCompressImageUrl(
   imageUrl: string,
   appMode: 'online' | 'offline'
@@ -134,19 +306,35 @@ export async function downloadAndCompressImageUrl(
     };
   }
 
+  // 1. Coba melalui proxy internal (/api/fetch-image & /api/browser-proxy) terlebih dahulu
+  //    agar terbebas dari blokir CORS/hotlink/ERR_BLOCKED_BY_RESPONSE.
+  const proxySrc = await fetchImageViaLocalProxy(cleanUrl);
+  if (proxySrc) {
+    const isBlobUrl = proxySrc.startsWith('blob:');
+    try {
+      const processed = await processImageSourceToWebp(proxySrc);
+      return { ok: true, result: processed };
+    } catch {
+      // continue to direct CORS fetch fallback below
+    } finally {
+      if (isBlobUrl) URL.revokeObjectURL(proxySrc);
+    }
+  }
+
+  // 2. Fallback: direct CORS fetch (Wikimedia/Wikipedia mendukung origin=*)
   try {
     const resp = await fetch(cleanUrl, { mode: 'cors' });
     if (!resp.ok) {
       return {
         ok: false,
-        reason: `Server sumber menolak pengunduhan (HTTP ${resp.status}). Buka halaman sumber dan simpan gambar secara manual lalu unggah dari perangkat.`,
+        reason: `Server sumber menolak pengunduhan (HTTP ${resp.status}). Coba pilih gambar lain atau unggah dari perangkat.`,
       };
     }
     const contentType = resp.headers.get('content-type') || '';
     if (contentType && !contentType.startsWith('image/')) {
       return {
         ok: false,
-        reason: `URL mengembalikan tipe "${contentType}", bukan file gambar langsung (JPEG/PNG/WebP). Salin URL gambar langsung atau unduh manual.`,
+        reason: `URL mengembalikan tipe "${contentType}", bukan file gambar langsung (JPEG/PNG/WebP).`,
       };
     }
     const blob = await resp.blob();
@@ -161,9 +349,19 @@ export async function downloadAndCompressImageUrl(
     return {
       ok: false,
       reason:
-        'Situs sumber membatasi pengunduhan langsung (CORS / proteksi hotlink). Gunakan tombol "Buka Halaman Sumber", simpan gambar ke perangkat Anda, lalu unggah via tombol Unggah Foto Lokal.',
+        'Situs sumber membatasi pengunduhan langsung. Gunakan pencarian gambar terintegrasi atau unggah gambar lokal.',
     };
   }
+}
+
+export function triggerWebpFileDownload(dataUrl: string, filename: string): void {
+  if (!dataUrl || typeof document === 'undefined') return;
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = filename.endsWith('.webp') ? filename : `${filename}.webp`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 export function buildStoredImageAsset(params: {

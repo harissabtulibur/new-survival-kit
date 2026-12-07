@@ -15,7 +15,11 @@ import {
 } from '../types/survival';
 import { compileArticleContent, validateArticleContent } from './articleEngine';
 import { getArticleByIdAny, getCombinedCatalog } from './catalogRegistry';
-import { computeTextSha256, downloadAndCompressImageUrl } from './imageService';
+import {
+  buildRelevantImageFilename,
+  computeTextSha256,
+  downloadAndCompressImageUrl,
+} from './imageService';
 import { searchArticles } from './searchEngine';
 import {
   buildFullBackupBundle,
@@ -223,6 +227,30 @@ export async function runAutomatedVerificationSuite(
       status: !corruptCheck.valid && validCheck.valid ? 'PASS' : 'FAIL',
       detail: `Payload rusak ditolak ("${corruptCheck.reason}"); Bundel valid diterima (${validCheck.stats?.articlesCount ?? 0} artikel, schema v${validCheck.stats?.schemaVersion}).`,
       durationMs: Math.round(performance.now() - t0),
+      ranAt: now(),
+    });
+  }
+
+  // 8b. Relevant Automatic Image Naming & Low-RAM Compilation Benchmark
+  {
+    const t0 = performance.now();
+    const fn1 = buildRelevantImageFilename('0032', 'Saringan Air Biosand');
+    const fn2 = buildRelevantImageFilename('9102', 'Komodo', 'Varanus komodoensis');
+    const sample = getArticleByIdAny('0001') ?? getCombinedCatalog()[0];
+    const lightCompiled = sample
+      ? compileArticleContent(sample, 'offline-engine', { skipHtmlBody: true })
+      : null;
+    const elapsedMs = Math.round(performance.now() - t0);
+    const validNames =
+      fn1 === '0032-saringan-air-biosand.webp' &&
+      fn2 === '9102-komodo-varanus-komodoensis.webp';
+    results.push({
+      id: 'auto-image-filename-and-light-compile',
+      group: 'Gambar',
+      name: 'Penamaan Otomatis Foto Artikel & Kompilasi Ringan RAM 4GB',
+      status: validNames && lightCompiled && !lightCompiled.htmlBody ? 'PASS' : 'FAIL',
+      detail: `Nama relevan: "${fn1}" & "${fn2}" · Kompilasi instan tanpa duplikasi htmlBody (${elapsedMs} ms).`,
+      durationMs: elapsedMs,
       ranAt: now(),
     });
   }

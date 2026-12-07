@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import { ARTICLE_CATALOG, CATEGORY_STATS } from '../data/catalog';
 import { CATEGORIES, PHOTO_ASSET_INFO } from '../data/categories';
 import { ArticleSectionContent, BatchCheckpoint, DatabaseBackupBundle } from '../types/survival';
-import { escapeHtml } from './articleEngine';
+import { escapeHtml, rebuildArticleHtml } from './articleEngine';
 import { getCombinedCatalog, getCombinedCategories } from './catalogRegistry';
 
 export function downloadBlob(blob: Blob, filename: string) {
@@ -370,9 +370,10 @@ export async function exportStandaloneOfflineZip(
       </div>
     </div>`;
 
+    const fullArt = art.htmlBody ? art : rebuildArticleHtml(art);
     root.file(
       `articles/article-${art.id}.html`,
-      wrapStandalonePage(art.title, art.htmlBody + navButtons, '../')
+      wrapStandalonePage(fullArt.title, fullArt.htmlBody + navButtons, '../')
     );
   }
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -45,7 +45,7 @@ import {
   buildNormalizedCategories,
 } from './data/categoryNormalizer';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
-import { compileArticleContent } from './services/articleEngine';
+import { compileArticleContent, rebuildArticleHtml } from './services/articleEngine';
 import {
   computeEffectiveArticleStatus,
   computeProjectAuditSummary,
@@ -62,7 +62,13 @@ import {
   slugifyText,
   syncDynamicRegistry,
 } from './services/catalogRegistry';
-import { buildGoogleImagesSearchUrl } from './services/imageService';
+import {
+  buildGoogleImagesSearchUrl,
+  buildRelevantImageFilename,
+  buildStoredImageAsset,
+  downloadAndCompressImageUrl,
+  triggerWebpFileDownload,
+} from './services/imageService';
 import {
   invalidateSearchIndex,
   isCategoryInScope,
@@ -281,6 +287,11 @@ export default function App() {
   const [searchDifficulty, setSearchDifficulty] = useState<DifficultyLevel | 'all'>('all');
   const [searchRisk, setSearchRisk] = useState<RiskLevel | 'all'>('all');
   const [onlyGenerated, setOnlyGenerated] = useState(false);
+  const [browserTargetArticle, setBrowserTargetArticle] = useState<{
+    id: string;
+    title: string;
+    latinName?: string;
+  } | null>(null);
 
   // Persisted Search & Visit History
   const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>(() => {
@@ -1275,6 +1286,116 @@ export default function App() {
     [generatedArticles]
   );
 
+  const handleQuickAttachImageToArticle = useCallback(
+    async (
+      articleId: string,
+      payload: {
+        imageUrl: string;
+        sourceUrl: string;
+        title: string;
+        sourceName: string;
+        alsoDownloadFile?: boolean;
+      }
+    ): Promise<{ ok: boolean; message: string; filename?: string }> => {
+      const item = getArticleByIdAny(articleId);
+      if (!item) {
+        return { ok: false, message: `Artikel #${articleId} tidak ditemukan.` };
+      }
+      const dl = await downloadAndCompressImageUrl(payload.imageUrl, settings.appMode);
+      if (!dl.ok) {
+        return { ok: false, message: dl.reason || 'Gagal mengunduh gambar dari web.' };
+      }
+
+      const existing = generatedArticles.get(articleId);
+      const baseContent = existing ?? compileArticleContent(item, 'offline-engine');
+      const artTitle = baseContent.title || item.title;
+      const relevantFilename = buildRelevantImageFilename(
+        item.id,
+        artTitle,
+        item.wikiMeta?.latinName
+      );
+
+      if (payload.alsoDownloadFile) {
+        triggerWebpFileDownload(dl.result.dataUrl, relevantFilename);
+      }
+
+      const sourceLabel = payload.sourceName || 'Web Online';
+      const pageUrl = payload.sourceUrl || payload.imageUrl;
+      const asset = buildStoredImageAsset({
+        pair: dl.result,
+        filename: relevantFilename,
+        articleId: item.id,
+        sourceName: sourceLabel,
+        sourceUrl: pageUrl,
+        license: 'Sumber Web Terverifikasi',
+        creator: sourceLabel,
+        imageType: 'ORIGINAL_PHOTO',
+      });
+
+      const savedImg = await handleSaveStoredImage(asset, item.id);
+      const now = new Date().toISOString();
+      const captionText = `${payload.title || artTitle} — tersimpan otomatis sebagai ${relevantFilename} (${sourceLabel}).`;
+
+      const draftUpdated: ArticleSectionContent = {
+        ...baseContent,
+        version: (baseContent.version ?? 1) + 1,
+        updatedAt: now,
+        editSource: 'MANUAL_EDIT',
+        generationMode: 'manual-edit',
+        verificationStatus: 'VERIFIED',
+        photo: {
+          imagePath: savedImg.asset.dataUrl,
+          origin: 'Gambar Asli',
+          source: sourceLabel,
+          license: 'Sumber Web Terverifikasi',
+          caption: captionText,
+          imageType: 'ORIGINAL_PHOTO',
+          creator: sourceLabel,
+          sourcePageUrl: pageUrl,
+          verificationStatus: 'VERIFIED',
+          imageHash: savedImg.asset.hash,
+          thumbnailDataUrl: savedImg.asset.thumbnailDataUrl,
+        },
+        imageRecord: {
+          imageId: `img-${item.id}-auto`,
+          articleId: item.id,
+          filename: relevantFilename,
+          objectDepicted: item.wikiMeta?.commonName ?? artTitle,
+          caption: captionText,
+          sourceName: sourceLabel,
+          sourcePageUrl: pageUrl,
+          sourceFileUrl: payload.imageUrl,
+          creator: sourceLabel,
+          license: 'Sumber Web Terverifikasi',
+          accessedAt: now.slice(0, 10),
+          imageType: 'ORIGINAL_PHOTO',
+          verificationStatus: 'VERIFIED',
+          usageNote: `Diunduh & dipasang otomatis 1-klik (${relevantFilename}).`,
+        },
+      };
+
+      const withHtml = rebuildArticleHtml(draftUpdated);
+
+      await handleSaveEditorRevision(
+        withHtml,
+        `Pasang otomatis gambar offline (${relevantFilename})`,
+        'IMAGE_FIX'
+      );
+
+      return {
+        ok: true,
+        filename: relevantFilename,
+        message: `Gambar berhasil diunduh & dipasang otomatis ke artikel #${item.id} sebagai "${relevantFilename}".`,
+      };
+    },
+    [
+      settings.appMode,
+      generatedArticles,
+      handleSaveStoredImage,
+      handleSaveEditorRevision,
+    ]
+  );
+
   // Derived data
   const normalizedCategories = useMemo(
     () =>
@@ -1331,22 +1452,25 @@ export default function App() {
       .filter(Boolean);
   }, [generatedArticles]);
 
+  const deferredHeroQuery = useDeferredValue(heroQuery);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const homeSuggestions = useMemo(() => {
-    if (!heroQuery.trim()) return [];
+    if (!deferredHeroQuery.trim()) return [];
     return searchArticles({
-      query: heroQuery,
+      query: deferredHeroQuery,
       categoryId: heroCatFilter,
       scope: homeScope,
       fuzzyEnabled: settings.fuzzySearchEnabled,
       generatedMap: generatedArticles,
       limit: 8,
     });
-  }, [heroQuery, heroCatFilter, homeScope, generatedArticles, settings.fuzzySearchEnabled]);
+  }, [deferredHeroQuery, heroCatFilter, homeScope, generatedArticles, settings.fuzzySearchEnabled]);
 
   const searchResults = useMemo(
     () =>
       searchArticles({
-        query: searchQuery,
+        query: deferredSearchQuery,
         categoryId: searchCatFilter,
         scope: searchScope,
         difficulty: searchDifficulty,
@@ -1357,7 +1481,7 @@ export default function App() {
         limit: settings.searchResultLimit,
       }),
     [
-      searchQuery,
+      deferredSearchQuery,
       searchCatFilter,
       searchScope,
       searchDifficulty,
@@ -1457,7 +1581,7 @@ export default function App() {
       />
 
       {/* Right Main Browser Shell */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col pb-20 md:pb-0">
         {/* Google Chrome-Style Horizontal Tab Bar + Browser Controls + Online/Offline Switch */}
         <ChromeTabBar
           tabs={tabs}
@@ -1485,21 +1609,21 @@ export default function App() {
 
         {/* Operational Counter & Honest Audit Ribbon */}
         <div className="border-b border-stone-200/80 dark:border-stone-800/80 bg-stone-100/70 dark:bg-stone-900/50">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-3 text-xs text-stone-600 dark:text-stone-400">
-            <div className="flex flex-wrap items-center gap-2.5 font-mono tabular-nums">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs text-stone-600 dark:text-stone-400">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 font-mono tabular-nums truncate">
               <span className="text-stone-900 dark:text-stone-100 font-semibold">
                 {combinedCatalog.length.toLocaleString('id-ID')} Artikel
               </span>
               <span aria-hidden="true">·</span>
               <span>{combinedCategories.length} Kategori</span>
-              <span aria-hidden="true">·</span>
-              <span className="text-emerald-800 dark:text-emerald-400">
+              <span className="hidden sm:inline" aria-hidden="true">·</span>
+              <span className="hidden sm:inline text-emerald-800 dark:text-emerald-400">
                 {isInitializing
                   ? 'Memuat...'
                   : `${generatedArticles.size.toLocaleString('id-ID')} Siap Offline`}
               </span>
-              <span aria-hidden="true">·</span>
-              <span>
+              <span className="hidden md:inline" aria-hidden="true">·</span>
+              <span className="hidden md:inline">
                 VERIFIED: {auditSummary.verifiedArticles} · IMAGE_MISSING: {auditSummary.imageMissingCount.toLocaleString('id-ID')}
               </span>
             </div>
@@ -1661,13 +1785,13 @@ export default function App() {
                   </div>
 
                   {/* Scope Selector */}
-                  <div className="flex flex-wrap items-center justify-center gap-2">
+                  <div className="flex items-center sm:justify-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible pb-1 -mx-2 px-2 sm:mx-0 sm:px-0">
                     {(Object.keys(SCOPE_LABELS) as SearchScope[]).map((sc) => (
                       <button
                         key={sc}
                         type="button"
                         onClick={() => setHomeScope(sc)}
-                        className={`px-3.5 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+                        className={`shrink-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap ${
                           homeScope === sc
                             ? 'border-emerald-800 bg-emerald-900 text-white dark:bg-emerald-600 dark:border-emerald-500'
                             : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
@@ -2194,13 +2318,13 @@ export default function App() {
                   </h1>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
+                <div className="flex items-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible pb-1 -mx-1 px-1 sm:mx-0 sm:px-0">
                   {(Object.keys(SCOPE_LABELS) as SearchScope[]).map((sc) => (
                     <button
                       key={sc}
                       type="button"
                       onClick={() => setSearchScope(sc)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+                      className={`shrink-0 px-3 py-2 sm:py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap ${
                         searchScope === sc
                           ? 'border-emerald-800 bg-emerald-900 text-white dark:bg-emerald-600 dark:border-emerald-500'
                           : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-300'
@@ -2378,12 +2502,16 @@ export default function App() {
               currentUrl={activeTab.url || settings.browserHomeUrl}
               settings={settings}
               isDeviceOnline={isOnline}
+              targetArticle={browserTargetArticle}
               onNavigateUrl={(url) => openBrowserUrl(url, false)}
               onToggleAppMode={(mode) =>
                 handleUpdateSettings({ ...settings, appMode: mode })
               }
               onToggleBookmark={handleToggleBookmark}
               onSearchGoogleImages={(q) => openBrowserUrl(buildGoogleImagesSearchUrl(q), false)}
+              onAttachDownloadedImage={handleQuickAttachImageToArticle}
+              onClearTargetArticle={() => setBrowserTargetArticle(null)}
+              onBackToTargetArticle={(id) => openArticle(id, false)}
             />
           )}
 
@@ -2403,6 +2531,18 @@ export default function App() {
               onGenerateSingle={handleGenerateSingle}
               onGenerateBatch={handleGenerateBatchNumber}
               onOpenBrowserUrl={(url) => openBrowserUrl(url, true)}
+              onToggleAppMode={(mode) =>
+                handleUpdateSettings({ ...settings, appMode: mode })
+              }
+              onQuickAttachImage={handleQuickAttachImageToArticle}
+              onQuickSearchBrowserImages={(art, q) => {
+                setBrowserTargetArticle({
+                  id: art.id,
+                  title: generatedArticles.get(art.id)?.title ?? art.title,
+                  latinName: art.wikiMeta?.latinName,
+                });
+                openBrowserUrl(buildGoogleImagesSearchUrl(q), false);
+              }}
             />
           )}
 

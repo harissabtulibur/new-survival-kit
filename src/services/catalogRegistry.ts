@@ -10,6 +10,8 @@ let activeCustomCatalog: ArticleCatalogItem[] = [];
 let activeCustomById = new Map<string, ArticleCatalogItem>();
 let activeCustomCategories: CustomCategoryRecord[] = [];
 let activeCustomCatById = new Map<number, CategoryMeta>();
+let cachedCombinedCatalog: ArticleCatalogItem[] | null = null;
+let cachedChildrenByParentId: Map<string, ArticleCatalogItem[]> | null = null;
 
 function customCategoryToMeta(cc: CustomCategoryRecord): CategoryMeta {
   return {
@@ -37,14 +39,50 @@ export function syncDynamicRegistry(
   activeCustomCatById = new Map(
     customCategories.map((cc) => [cc.id, customCategoryToMeta(cc)])
   );
+  cachedCombinedCatalog = null;
+  cachedChildrenByParentId = null;
 }
 
 export function getCombinedCatalog(): ArticleCatalogItem[] {
   if (activeCustomCatalog.length === 0) return ARTICLE_CATALOG;
+  if (cachedCombinedCatalog) return cachedCombinedCatalog;
   const merged = new Map<string, ArticleCatalogItem>();
   for (const item of ARTICLE_CATALOG) merged.set(item.id, item);
   for (const item of activeCustomCatalog) merged.set(item.id, item);
-  return Array.from(merged.values());
+  cachedCombinedCatalog = Array.from(merged.values());
+  return cachedCombinedCatalog;
+}
+
+export function getChildArticlesForId(parentId: string, explicitChildIds?: string[]): ArticleCatalogItem[] {
+  if (!cachedChildrenByParentId) {
+    const map = new Map<string, ArticleCatalogItem[]>();
+    for (const item of getCombinedCatalog()) {
+      if (item.parentArticleId && item.parentArticleId !== item.id) {
+        let list = map.get(item.parentArticleId);
+        if (!list) {
+          list = [];
+          map.set(item.parentArticleId, list);
+        }
+        list.push(item);
+      }
+    }
+    cachedChildrenByParentId = map;
+  }
+  const byParent = cachedChildrenByParentId.get(parentId) ?? [];
+  if (!explicitChildIds || explicitChildIds.length === 0) return byParent;
+
+  const seen = new Set(byParent.map((x) => x.id));
+  const combined = [...byParent];
+  for (const cid of explicitChildIds) {
+    if (cid !== parentId && !seen.has(cid)) {
+      const found = getArticleByIdAny(cid);
+      if (found) {
+        seen.add(cid);
+        combined.push(found);
+      }
+    }
+  }
+  return combined;
 }
 
 export function getArticleByIdAny(id: string): ArticleCatalogItem | undefined {

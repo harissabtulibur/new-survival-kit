@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -201,9 +201,10 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
     [generatedArticles, auditRecords, revisions.length]
   );
 
+  const deferredQcSearch = useDeferredValue(qcSearch);
   const qcItems = useMemo(
-    () => buildAuditQueueItems(generatedArticles, auditRecords, qcFilter, qcSearch, 60),
-    [generatedArticles, auditRecords, qcFilter, qcSearch]
+    () => buildAuditQueueItems(generatedArticles, auditRecords, qcFilter, deferredQcSearch, 60),
+    [generatedArticles, auditRecords, qcFilter, deferredQcSearch]
   );
 
   const duplicateGroups = useMemo(() => getCatalogDuplicateGroups().groups, []);
@@ -530,7 +531,83 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border border-stone-200 dark:border-stone-800">
+          {/* Mobile Portrait QC Cards */}
+          <div className="md:hidden space-y-2.5">
+            {qcItems.map((row) => (
+              <div
+                key={`mob-${row.catalogItem.id}`}
+                className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/50 p-3.5 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-mono text-stone-500">
+                      #{row.catalogItem.id} · {row.catalogItem.categoryName} · v{row.content?.version ?? 1}
+                    </div>
+                    <div className="text-sm font-semibold text-stone-900 dark:text-stone-100 leading-snug mt-0.5">
+                      {row.content?.title ?? row.catalogItem.title}
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 text-[10px] font-mono px-2 py-0.5 rounded border ${
+                      row.effectiveStatus === 'VERIFIED'
+                        ? 'border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 font-semibold'
+                        : row.effectiveStatus === 'IMAGE_MISSING' || row.effectiveStatus === 'NEEDS_SOURCE'
+                          ? 'border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-400'
+                          : 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300'
+                    }`}
+                  >
+                    {row.effectiveStatus}
+                  </span>
+                </div>
+                <p className="text-xs text-stone-600 dark:text-stone-400">
+                  Foto: <span className="font-mono">{row.imageStatus}</span> ·{' '}
+                  {row.issues.length > 0 ? row.issues[0] : 'Siap terindeks'}
+                </p>
+                <div className="grid grid-cols-2 gap-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => onEditArticle(row.catalogItem.id)}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 font-medium"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Perbaiki
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenArticle(row.catalogItem.id, true)}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    Lihat Artikel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSetAuditStatus(
+                        row.catalogItem.id,
+                        'VERIFIED',
+                        'Ditandai terverifikasi oleh pemeriksa lokal'
+                      )
+                    }
+                    className="px-2.5 py-1.5 rounded-lg border border-emerald-700 text-emerald-800 dark:text-emerald-400 text-[11px]"
+                  >
+                    Tandai Terverifikasi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onReauditArticle(row.catalogItem.id)}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-[11px]"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Periksa Ulang
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop QC Table */}
+          <div className="hidden md:block overflow-x-auto rounded-lg border border-stone-200 dark:border-stone-800">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-stone-50 dark:bg-stone-900 text-stone-500 dark:text-stone-400 font-mono">
@@ -952,40 +1029,71 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
         </div>
 
         {testResults && (
-          <div className="overflow-x-auto rounded-lg border border-stone-200 dark:border-stone-800">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-stone-50 dark:bg-stone-900 text-stone-500 font-mono">
-                  <th className="p-2.5">Kelompok</th>
-                  <th className="p-2.5">Pengujian</th>
-                  <th className="p-2.5">Status</th>
-                  <th className="p-2.5">Hasil Nyata</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-200/70 dark:divide-stone-800/70">
-                {testResults.map((tr) => (
-                  <tr key={tr.id}>
-                    <td className="p-2.5 font-mono text-stone-500 whitespace-nowrap">{tr.group}</td>
-                    <td className="p-2.5 font-medium text-stone-900 dark:text-stone-100">{tr.name}</td>
-                    <td className="p-2.5 font-mono font-semibold whitespace-nowrap">
-                      <span
-                        className={
-                          tr.status === 'PASS'
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : tr.status === 'FAIL'
-                              ? 'text-rose-700 dark:text-rose-400'
-                              : 'text-amber-700 dark:text-amber-400'
-                        }
-                      >
-                        {tr.status}
-                      </span>
-                    </td>
-                    <td className="p-2.5 text-stone-600 dark:text-stone-400">{tr.detail}</td>
+          <>
+            <div className="md:hidden space-y-2">
+              {testResults.map((tr) => (
+                <div
+                  key={`mob-${tr.id}`}
+                  className="rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/50 p-3 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono text-stone-500">{tr.group}</span>
+                    <span
+                      className={`font-mono font-semibold ${
+                        tr.status === 'PASS'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : tr.status === 'FAIL'
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {tr.status}
+                    </span>
+                  </div>
+                  <div className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                    {tr.name}
+                  </div>
+                  <div className="text-[11px] text-stone-600 dark:text-stone-400 leading-relaxed">
+                    {tr.detail}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden md:block overflow-x-auto rounded-lg border border-stone-200 dark:border-stone-800">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-stone-50 dark:bg-stone-900 text-stone-500 font-mono">
+                    <th className="p-2.5">Kelompok</th>
+                    <th className="p-2.5">Pengujian</th>
+                    <th className="p-2.5">Status</th>
+                    <th className="p-2.5">Hasil Nyata</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-stone-200/70 dark:divide-stone-800/70">
+                  {testResults.map((tr) => (
+                    <tr key={tr.id}>
+                      <td className="p-2.5 font-mono text-stone-500 whitespace-nowrap">{tr.group}</td>
+                      <td className="p-2.5 font-medium text-stone-900 dark:text-stone-100">{tr.name}</td>
+                      <td className="p-2.5 font-mono font-semibold whitespace-nowrap">
+                        <span
+                          className={
+                            tr.status === 'PASS'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : tr.status === 'FAIL'
+                                ? 'text-rose-700 dark:text-rose-400'
+                                : 'text-amber-700 dark:text-amber-400'
+                          }
+                        >
+                          {tr.status}
+                        </span>
+                      </td>
+                      <td className="p-2.5 text-stone-600 dark:text-stone-400">{tr.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 

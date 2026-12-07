@@ -102,7 +102,7 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
   };
 
   return (
-    <div className="sticky top-0 z-30 border-b border-stone-200 dark:border-stone-800 bg-stone-200/80 dark:bg-stone-950 backdrop-blur-sm">
+    <div className="sticky top-0 z-30 border-b border-stone-200 dark:border-stone-800 bg-stone-200/85 dark:bg-stone-950/95 backdrop-blur-sm">
       {/* Row 1: Chrome-style Horizontal Tab Strip */}
       <div className="flex items-end gap-1 px-2 sm:px-3 pt-1.5 overflow-x-auto no-scrollbar">
         {tabs.map((tab) => {
@@ -110,7 +110,7 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
           return (
             <div
               key={tab.tabId}
-              className={`group flex items-center gap-2 min-w-[130px] max-w-[220px] pl-3 pr-1.5 py-1.5 rounded-t-lg text-xs transition-colors cursor-pointer select-none shrink-0 border-t border-x ${
+              className={`group flex items-center gap-1.5 sm:gap-2 min-w-[108px] sm:min-w-[130px] max-w-[175px] sm:max-w-[220px] pl-2.5 sm:pl-3 pr-1.5 py-1.5 min-h-[34px] rounded-t-lg text-xs transition-colors cursor-pointer select-none shrink-0 border-t border-x ${
                 isActive
                   ? 'bg-[#FBF9F5] dark:bg-[#0F1412] border-stone-300 dark:border-stone-700 text-stone-900 dark:text-stone-100 font-medium shadow-xs'
                   : 'bg-stone-100/70 dark:bg-stone-900/70 border-transparent text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-900'
@@ -142,7 +142,7 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
                     onCloseTab(tab.tabId);
                   }}
                   aria-label={`Tutup tab ${tab.title}`}
-                  className="p-0.5 rounded hover:bg-stone-300/70 dark:hover:bg-stone-700 text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 shrink-0"
+                  className="p-1 rounded hover:bg-stone-300/70 dark:hover:bg-stone-700 text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 shrink-0"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -161,7 +161,7 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
               : 'Buka Tab Ensiklopedia Baru (+)'
           }
           aria-label="Tab Baru"
-          className="mb-1 ml-1 p-1.5 rounded-lg text-stone-600 dark:text-stone-400 hover:bg-stone-300/60 dark:hover:bg-stone-800 disabled:opacity-35 shrink-0"
+          className="mb-1 ml-0.5 p-2 rounded-lg text-stone-600 dark:text-stone-400 hover:bg-stone-300/60 dark:hover:bg-stone-800 disabled:opacity-35 shrink-0"
         >
           <Plus className="w-4 h-4" />
         </button>
@@ -171,7 +171,7 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
           onClick={onNewBrowserTab}
           disabled={tabs.length >= maxTabs}
           title="Buka Tab Browser Web Baru"
-          className="mb-1 px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 text-stone-700 dark:text-stone-300 hover:bg-stone-300/60 dark:hover:bg-stone-800 disabled:opacity-35 shrink-0"
+          className="mb-1 px-2 py-1.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 text-stone-700 dark:text-stone-300 hover:bg-stone-300/60 dark:hover:bg-stone-800 disabled:opacity-35 shrink-0"
         >
           <Globe className="w-3.5 h-3.5 text-emerald-800 dark:text-emerald-400" />
           <span className="hidden sm:inline">+ Web</span>
@@ -179,15 +179,15 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
       </div>
 
       {/* Row 2: Browser Controls + Editable Omnibox + Online/Offline Switch */}
-      <div className="bg-[#FBF9F5] dark:bg-[#0F1412] px-3 py-1.5 flex items-center gap-2 border-t border-stone-200/70 dark:border-stone-800/70">
-        <div className="flex items-center gap-1 shrink-0">
+      <div className="bg-[#FBF9F5] dark:bg-[#0F1412] px-2 sm:px-3 py-1.5 flex items-center gap-1.5 sm:gap-2 border-t border-stone-200/70 dark:border-stone-800/70">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <button
             type="button"
             disabled={!canGoBack}
             onClick={onBack}
             title="Kembali (Riwayat Tab)"
             aria-label="Kembali"
-            className="p-1.5 rounded-md text-stone-700 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800 disabled:opacity-30"
+            className="p-2 sm:p-1.5 rounded-md text-stone-700 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800 disabled:opacity-30 min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 flex items-center justify-center"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -197,7 +197,7 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
             onClick={onForward}
             title="Maju (Riwayat Tab)"
             aria-label="Maju"
-            className="p-1.5 rounded-md text-stone-700 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800 disabled:opacity-30"
+            className="hidden sm:flex p-1.5 rounded-md text-stone-700 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800 disabled:opacity-30 items-center justify-center"
           >
             <ArrowRight className="w-4 h-4" />
           </button>
@@ -206,7 +206,7 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
             onClick={onRefresh}
             title="Muat ulang tampilan tab"
             aria-label="Muat ulang"
-            className="p-1.5 rounded-md text-stone-700 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800"
+            className="hidden sm:flex p-1.5 rounded-md text-stone-700 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800 items-center justify-center"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -215,7 +215,7 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
             onClick={onGoHome}
             title="Beranda Pencarian"
             aria-label="Beranda"
-            className="p-1.5 rounded-md text-stone-700 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800"
+            className="p-2 sm:p-1.5 rounded-md text-stone-700 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-stone-800 min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 flex items-center justify-center"
           >
             <Home className="w-4 h-4" />
           </button>
@@ -230,7 +230,7 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
             onFocus={(e) => e.target.select()}
             aria-label="Bilah alamat browser dan pencarian"
             title="Ketik URL https://... untuk browsing (Mode Online) atau kata kunci untuk mencari artikel offline"
-            className="w-full px-3 py-1 rounded-full bg-stone-100 dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 text-xs font-mono text-stone-700 dark:text-stone-300 focus:outline-none focus:ring-2 focus:ring-emerald-700/40"
+            className="w-full px-3 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 rounded-full bg-stone-100 dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 text-xs font-mono text-stone-700 dark:text-stone-300 focus:outline-none focus:ring-2 focus:ring-emerald-700/40"
           />
         </form>
 
@@ -245,7 +245,7 @@ export const ChromeTabBar: React.FC<ChromeTabBarProps> = ({
               ? 'Mode Aplikasi: ONLINE (Browser Web & Pengunduh Gambar Aktif). Klik untuk beralih ke OFFLINE ketat.'
               : 'Mode Aplikasi: OFFLINE Ketat (Internet diblokir). Klik untuk mengaktifkan Mode ONLINE.'
           }
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono font-semibold border transition-colors shrink-0 ${
+          className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 rounded-md text-[11px] sm:text-xs font-mono font-semibold border transition-colors shrink-0 ${
             appMode === 'online'
               ? 'border-emerald-700 bg-emerald-900 text-white dark:bg-emerald-600'
               : 'border-amber-600/60 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-300'

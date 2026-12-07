@@ -45,8 +45,9 @@ export const Directory1500: React.FC<Directory1500Props> = ({
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
+  const MAX_SAFE_DOM_ROWS = 300;
   const visibleRows = showAllRows
-    ? filtered
+    ? filtered.slice(0, MAX_SAFE_DOM_ROWS)
     : filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
@@ -127,7 +128,7 @@ export const Directory1500: React.FC<Directory1500Props> = ({
           >
             {showAllRows
               ? 'Gunakan Halaman (60/hal)'
-              : `Tampilkan Semua (${filtered.length})`}
+              : `Muat ${Math.min(filtered.length, 300)} Judul (Hemat RAM)`}
           </button>
         </div>
       </div>
@@ -169,73 +170,122 @@ export const Directory1500: React.FC<Directory1500Props> = ({
           })}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-950">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/70 text-xs font-mono text-stone-500 dark:text-stone-400">
-                <th className="py-3 px-4 w-20">ID</th>
-                <th className="py-3 px-4 w-48">Kategori</th>
-                <th className="py-3 px-4">Judul &amp; Deskripsi Singkat</th>
-                <th className="py-3 px-4 w-40 text-right">Status Audit</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-200/70 dark:divide-stone-800/70 text-sm">
-              {visibleRows.map((item) => {
-                const art = generatedArticles.get(item.id);
-                const effStatus = computeEffectiveArticleStatus(
-                  item,
-                  art,
-                  auditRecords.get(item.id)
-                );
-                return (
-                  <tr
-                    key={item.id}
-                    onClick={(e) => onSelectArticle(item.id, e.ctrlKey || e.metaKey || e.shiftKey)}
-                    className="hover:bg-stone-50 dark:hover:bg-stone-900/50 cursor-pointer transition-colors"
-                  >
-                    <td className="py-3 px-4 font-mono text-xs text-stone-500 dark:text-stone-400 align-top tabular-nums">
-                      {item.id}
-                    </td>
-                    <td className="py-3 px-4 text-xs text-stone-700 dark:text-stone-300 align-top">
-                      {item.categoryId}. {item.categoryName}
-                    </td>
-                    <td className="py-3 px-4 align-top">
-                      <div className="font-semibold text-stone-900 dark:text-stone-100">
-                        {art?.title ?? item.title}
-                        {item.wikiMeta && (
-                          <span className="ml-2 text-xs italic font-normal text-emerald-800 dark:text-emerald-400">
-                            ({item.wikiMeta.latinName})
-                          </span>
-                        )}
-                        {art?.editSource === 'MANUAL_EDIT' && (
-                          <span className="ml-2 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
-                            [v{art.version ?? 1} · Edit]
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-stone-600 dark:text-stone-400 mt-0.5 line-clamp-2">
-                        {art?.shortDescription ?? item.summary}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-right align-top text-xs font-mono whitespace-nowrap">
-                      <span
-                        className={
-                          effStatus === 'VERIFIED'
-                            ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                            : effStatus === 'IMAGE_MISSING' || effStatus === 'NEEDS_SOURCE'
-                              ? 'text-amber-700 dark:text-amber-400'
-                              : 'text-stone-500 dark:text-stone-400'
-                        }
-                      >
-                        {effStatus}
+        <>
+          {/* Portrait Mobile Card View (no sideways table scrolling) */}
+          <div className="md:hidden space-y-2.5">
+            {visibleRows.map((item) => {
+              const art = generatedArticles.get(item.id);
+              const effStatus = computeEffectiveArticleStatus(
+                item,
+                art,
+                auditRecords.get(item.id)
+              );
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={(e) => onSelectArticle(item.id, e.ctrlKey || e.metaKey || e.shiftKey)}
+                  className="w-full text-left p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-950 active:bg-stone-50 dark:active:bg-stone-900 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-stone-500">
+                    <span className="truncate">#{item.id} · {item.categoryName}</span>
+                    <span
+                      className={`shrink-0 ${
+                        effStatus === 'VERIFIED'
+                          ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                          : effStatus === 'IMAGE_MISSING' || effStatus === 'NEEDS_SOURCE'
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-stone-500 dark:text-stone-400'
+                      }`}
+                    >
+                      {effStatus}
+                    </span>
+                  </div>
+                  <div className="font-semibold text-sm text-stone-900 dark:text-stone-100 leading-snug">
+                    {art?.title ?? item.title}
+                    {item.wikiMeta && (
+                      <span className="ml-1.5 text-xs italic font-normal text-emerald-800 dark:text-emerald-400">
+                        ({item.wikiMeta.latinName})
                       </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    )}
+                  </div>
+                  <p className="text-xs text-stone-600 dark:text-stone-400 line-clamp-2">
+                    {art?.shortDescription ?? item.summary}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden md:block overflow-x-auto rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-950">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/70 text-xs font-mono text-stone-500 dark:text-stone-400">
+                  <th className="py-3 px-4 w-20">ID</th>
+                  <th className="py-3 px-4 w-48">Kategori</th>
+                  <th className="py-3 px-4">Judul &amp; Deskripsi Singkat</th>
+                  <th className="py-3 px-4 w-40 text-right">Status Audit</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-200/70 dark:divide-stone-800/70 text-sm">
+                {visibleRows.map((item) => {
+                  const art = generatedArticles.get(item.id);
+                  const effStatus = computeEffectiveArticleStatus(
+                    item,
+                    art,
+                    auditRecords.get(item.id)
+                  );
+                  return (
+                    <tr
+                      key={item.id}
+                      onClick={(e) => onSelectArticle(item.id, e.ctrlKey || e.metaKey || e.shiftKey)}
+                      className="hover:bg-stone-50 dark:hover:bg-stone-900/50 cursor-pointer transition-colors"
+                    >
+                      <td className="py-3 px-4 font-mono text-xs text-stone-500 dark:text-stone-400 align-top tabular-nums">
+                        {item.id}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-stone-700 dark:text-stone-300 align-top">
+                        {item.categoryId}. {item.categoryName}
+                      </td>
+                      <td className="py-3 px-4 align-top">
+                        <div className="font-semibold text-stone-900 dark:text-stone-100">
+                          {art?.title ?? item.title}
+                          {item.wikiMeta && (
+                            <span className="ml-2 text-xs italic font-normal text-emerald-800 dark:text-emerald-400">
+                              ({item.wikiMeta.latinName})
+                            </span>
+                          )}
+                          {art?.editSource === 'MANUAL_EDIT' && (
+                            <span className="ml-2 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+                              [v{art.version ?? 1} · Edit]
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-stone-600 dark:text-stone-400 mt-0.5 line-clamp-2">
+                          {art?.shortDescription ?? item.summary}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-right align-top text-xs font-mono whitespace-nowrap">
+                        <span
+                          className={
+                            effStatus === 'VERIFIED'
+                              ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                              : effStatus === 'IMAGE_MISSING' || effStatus === 'NEEDS_SOURCE'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-stone-500 dark:text-stone-400'
+                          }
+                        >
+                          {effStatus}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       {/* Pagination */}

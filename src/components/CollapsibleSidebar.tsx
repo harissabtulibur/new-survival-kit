@@ -165,15 +165,55 @@ export const CollapsibleSidebar: React.FC<CollapsibleSidebarProps> = ({
 
   return (
     <>
-      {/* Mobile Floating Drawer Trigger */}
-      <button
-        type="button"
-        onClick={onOpenMobile}
-        aria-label="Buka Menu Sidebar"
-        className="md:hidden fixed bottom-4 left-4 z-40 p-3 rounded-full bg-emerald-900 dark:bg-emerald-600 text-white shadow-lg"
+      {/* Mobile Portrait Bottom Navigation Bar (replaces overlapping floating button) */}
+      <nav
+        aria-label="Navigasi Bawah Ponsel"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-stone-200 dark:border-stone-800 bg-[#FBF9F5]/95 dark:bg-stone-950/95 backdrop-blur-md px-1 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-0.5 shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
       >
-        <Menu className="w-5 h-5" />
-      </button>
+        {(
+          [
+            { id: 'home', label: 'Beranda', icon: Search },
+            { id: 'categories', label: 'Kategori', icon: FolderTree },
+            { id: 'search', label: 'Cari', icon: BookOpen },
+            { id: 'browser', label: 'Web', icon: Globe },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const isActive =
+            tab.id === 'categories'
+              ? activeView === 'categories' || activeView === 'category-detail'
+              : activeView === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleSelectNav(tab.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[11px] font-medium transition-colors ${
+                isActive
+                  ? 'text-emerald-900 dark:text-emerald-300 bg-emerald-900/10 dark:bg-emerald-500/15 font-semibold'
+                  : 'text-stone-600 dark:text-stone-400 active:bg-stone-200/70 dark:active:bg-stone-800'
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="truncate max-w-full px-1">{tab.label}</span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={onOpenMobile}
+          aria-label="Buka Menu Lainnya"
+          className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[11px] font-medium transition-colors ${
+            mobileOpen
+              ? 'text-emerald-900 dark:text-emerald-300 bg-emerald-900/10 dark:bg-emerald-500/15 font-semibold'
+              : 'text-stone-600 dark:text-stone-400 active:bg-stone-200/70 dark:active:bg-stone-800'
+          }`}
+        >
+          <Menu className="w-4 h-4 shrink-0" />
+          <span>Menu</span>
+        </button>
+      </nav>
 
       {/* Desktop Left Collapsible Rail */}
       <aside

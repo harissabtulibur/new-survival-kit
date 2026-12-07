@@ -397,9 +397,15 @@ export function getBacklinksForArticle(targetId: string, limit = 12): InternalLi
   if (cleanName.length < 5) return [];
 
   const results: InternalLinkRecord[] = [];
-  for (const candidate of getCombinedCatalog()) {
+  const catalog = getCombinedCatalog();
+  const maxChecks = 24;
+  let checkedCount = 0;
+
+  for (let i = 0; i < catalog.length; i++) {
+    const candidate = catalog[i];
     if (candidate.id === targetId) continue;
     if (candidate.summary.toLowerCase().includes(cleanName)) {
+      checkedCount++;
       const segs = findWikiSegments(candidate.summary, candidate.id, 6);
       const hit = segs.find((s) => s.type === 'link' && s.articleId === targetId);
       if (hit && hit.type === 'link') {
@@ -412,6 +418,7 @@ export function getBacklinksForArticle(targetId: string, limit = 12): InternalLi
         });
         if (results.length >= limit) break;
       }
+      if (checkedCount >= maxChecks) break;
     }
   }
   return results;

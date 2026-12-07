@@ -7,9 +7,9 @@ import {
   Calendar,
   Camera,
   CheckCircle2,
+  Download,
   Edit3,
   ExternalLink,
-  FilePlus2,
   FolderTree,
   Globe,
   ImageOff,
@@ -18,21 +18,26 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
+  Wifi,
 } from 'lucide-react';
-import { CATEGORY_STATS } from '../data/catalog';
 import {
   CATEGORIES,
   isSvgPlateRelevant,
   isTechnicalDiagramRelevant,
 } from '../data/categories';
+import { compileArticleContent } from '../services/articleEngine';
 import {
   getArticleByIdAny,
   getCategoryByIdAny,
+  getChildArticlesForId,
   getCombinedCatalog,
 } from '../services/catalogRegistry';
 import {
   buildGoogleImagesSearchUrl,
-  buildWikimediaCommonsSearchUrl,
+  buildRelevantImageFilename,
+  searchOnlineImagesForArticle,
+  triggerWebpFileDownload,
+  WebImageCandidate,
 } from '../services/imageService';
 import { getRelatedRecommendations } from '../services/searchEngine';
 import {
@@ -113,6 +118,18 @@ interface ArticleReaderProps {
   onGenerateSingle: (item: ArticleCatalogItem) => Promise<void>;
   onGenerateBatch: (batchNumber: number) => Promise<void>;
   onOpenBrowserUrl?: (url: string) => void;
+  onToggleAppMode?: (mode: 'online' | 'offline') => void;
+  onQuickAttachImage?: (
+    articleId: string,
+    payload: {
+      imageUrl: string;
+      sourceUrl: string;
+      title: string;
+      sourceName: string;
+      alsoDownloadFile?: boolean;
+    }
+  ) => Promise<{ ok: boolean; message: string; filename?: string }>;
+  onQuickSearchBrowserImages?: (article: ArticleCatalogItem, query: string) => void;
 }
 
 const STATUS_DISPLAY: Record<VerificationStatus, string> = {
@@ -153,57 +170,75 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   onSelectArticle,
   onSelectCategory,
   onEditArticle,
-  onGenerateSingle,
-  onGenerateBatch,
   onOpenBrowserUrl,
+  onToggleAppMode,
+  onQuickAttachImage,
+  onQuickSearchBrowserImages,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
   const [svgFailed, setSvgFailed] = useState(false);
-  const [isGenerating, setIsGenerating] = useState(false);
+  const [showImageFinder, setShowImageFinder] = useState(false);
+  const [isSearchingImages, setIsSearchingImages] = useState(false);
+  const [imageCandidates, setImageCandidates] = useState<WebImageCandidate[]>([]);
+  const [attachingImageUrl, setAttachingImageUrl] = useState<string | null>(null);
+  const [directImageUrl, setDirectImageUrl] = useState('');
+  const [imageFinderFeedback, setImageFinderFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     setImgFailed(false);
     setSvgFailed(false);
+    setShowImageFinder(false);
+    setImageCandidates([]);
+    setImageFinderFeedback(null);
+    setDirectImageUrl('');
   }, [catalogItem.id, catalogItem.localImage, catalogItem.photoImage, catalogItem.svgImage, content?.photo?.imagePath]);
+
+  // Compile structured offline content lazily in memory when not cached in IndexedDB
+  // so every one of the 13,665+ articles opens immediately with full 12 sections at zero RAM cost.
+  const effectiveContent = useMemo(
+    () => content ?? compileArticleContent(catalogItem, 'offline-engine', { skipHtmlBody: true }),
+    [content, catalogItem]
+  );
 
   const combinedCatalog = useMemo(() => getCombinedCatalog(), []);
   const category =
-    getCategoryByIdAny(content?.categoryId ?? catalogItem.categoryId) ?? CATEGORIES[0];
+    getCategoryByIdAny(effectiveContent.categoryId ?? catalogItem.categoryId) ?? CATEGORIES[0];
   const related = useMemo(() => getRelatedRecommendations(catalogItem, 5), [catalogItem]);
   const outgoingLinks = useMemo(
-    () => getOutgoingLinksForArticle(catalogItem.id, content?.customLinks),
-    [catalogItem.id, content?.customLinks]
+    () => getOutgoingLinksForArticle(catalogItem.id, effectiveContent.customLinks),
+    [catalogItem.id, effectiveContent.customLinks]
   );
   const backlinks = useMemo(() => getBacklinksForArticle(catalogItem.id, 10), [catalogItem.id]);
 
-  const parentArticleId = content?.parentArticleId ?? catalogItem.parentArticleId;
+  const parentArticleId = effectiveContent.parentArticleId ?? catalogItem.parentArticleId;
   const parentArticle = useMemo(
     () => (parentArticleId ? getArticleByIdAny(parentArticleId) : undefined),
     [parentArticleId]
   );
-  const childArticles = useMemo(() => {
-    const explicitIds = new Set(content?.childArticleIds ?? catalogItem.childArticleIds ?? []);
-    return combinedCatalog.filter(
-      (a) => a.id !== catalogItem.id && (a.parentArticleId === catalogItem.id || explicitIds.has(a.id))
-    );
-  }, [combinedCatalog, catalogItem.id, catalogItem.childArticleIds, content?.childArticleIds]);
+  const childArticles = useMemo(
+    () => getChildArticlesForId(catalogItem.id, effectiveContent.childArticleIds ?? catalogItem.childArticleIds),
+    [catalogItem.id, catalogItem.childArticleIds, effectiveContent.childArticleIds]
+  );
 
-  const dataYear = content?.dataYear ?? catalogItem.dataYear;
-  const articleKind = content?.articleKind ?? catalogItem.articleKind;
-  const externalLinks = content?.externalLinks ?? [];
-  const conceptDefinition = content?.conceptDefinition ?? catalogItem.conceptDefinition;
-  const domainFacts = content?.domainFacts ?? catalogItem.domainFacts;
+  const dataYear = effectiveContent.dataYear ?? catalogItem.dataYear;
+  const articleKind = effectiveContent.articleKind ?? catalogItem.articleKind;
+  const externalLinks = effectiveContent.externalLinks ?? [];
+  const conceptDefinition = effectiveContent.conceptDefinition ?? catalogItem.conceptDefinition;
+  const domainFacts = effectiveContent.domainFacts ?? catalogItem.domainFacts;
 
-  const batchArticleCount = CATEGORY_STATS.get(catalogItem.categoryId)?.count ?? 30;
-  const wiki = content?.wikiMeta ?? catalogItem.wikiMeta;
-  const photoPath = content?.photo?.imagePath ?? (content ? undefined : catalogItem.photoImage);
-  const photoOrigin = content?.photo?.origin ?? catalogItem.photoOrigin;
-  const photoSource = content?.photo?.source ?? catalogItem.photoSource;
-  const imageRecord = content?.imageRecord ?? catalogItem.imageRecord;
-  const svgPlatePath = content?.svgPlatePath ?? catalogItem.svgImage;
-  const articleDisplayTitle = content?.title ?? catalogItem.title;
+  const wiki = effectiveContent.wikiMeta ?? catalogItem.wikiMeta;
+  const photoPath = effectiveContent.photo?.imagePath ?? (content ? undefined : catalogItem.photoImage);
+  const photoOrigin = effectiveContent.photo?.origin ?? catalogItem.photoOrigin;
+  const photoSource = effectiveContent.photo?.source ?? catalogItem.photoSource;
+  const imageRecord = effectiveContent.imageRecord ?? catalogItem.imageRecord;
+  const svgPlatePath = effectiveContent.svgPlatePath ?? catalogItem.svgImage;
+  const articleDisplayTitle = effectiveContent.title ?? catalogItem.title;
+  const relevantFilename = useMemo(
+    () => buildRelevantImageFilename(catalogItem.id, articleDisplayTitle, wiki?.latinName),
+    [catalogItem.id, articleDisplayTitle, wiki?.latinName]
+  );
   const showSvgPlate = isSvgPlateRelevant(category, articleDisplayTitle, wiki, svgPlatePath);
-  const diagramTypeToRender = content?.illustration?.diagramType ?? catalogItem.diagramType;
+  const diagramTypeToRender = effectiveContent.illustration?.diagramType ?? catalogItem.diagramType;
   const showTechnicalDiagram = isTechnicalDiagramRelevant(
     diagramTypeToRender,
     category,
@@ -212,7 +247,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   );
   const isAiImage =
     imageRecord?.imageType === 'AI_GENERATED' ||
-    content?.photo?.imageType === 'AI_GENERATED' ||
+    effectiveContent.photo?.imageType === 'AI_GENERATED' ||
     photoOrigin === 'Generate AI';
   const defaultNewTab = settings.linkBehavior === 'new-tab';
 
@@ -231,22 +266,72 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   const prevArticle = prevId ? getArticleByIdAny(prevId) : undefined;
   const nextArticle = nextId ? getArticleByIdAny(nextId) : undefined;
 
-  const handleGenerateOne = async () => {
-    setIsGenerating(true);
+  const handleFindOnlineImages = async (autoEnableOnline = false) => {
+    if (settings.appMode === 'offline') {
+      if (autoEnableOnline && onToggleAppMode) {
+        onToggleAppMode('online');
+      } else {
+        setShowImageFinder(true);
+        return;
+      }
+    }
+    setShowImageFinder(true);
+    setIsSearchingImages(true);
+    setImageFinderFeedback(null);
     try {
-      await onGenerateSingle(catalogItem);
+      const hits = await searchOnlineImagesForArticle(imageSearchQuery, 6);
+      setImageCandidates(hits);
+      if (hits.length === 0) {
+        setImageFinderFeedback({
+          ok: false,
+          text: 'Tidak ditemukan gambar otomatis untuk judul ini. Gunakan tombol Browser Web atau tempel URL gambar langsung.',
+        });
+      }
     } finally {
-      setIsGenerating(false);
+      setIsSearchingImages(false);
     }
   };
 
-  const handleGenerateThisBatch = async () => {
-    setIsGenerating(true);
+  const handleAttachCandidate = async (candidate: {
+    imageUrl: string;
+    sourceUrl: string;
+    title: string;
+    sourceName: string;
+  }) => {
+    if (!onQuickAttachImage) return;
+    setAttachingImageUrl(candidate.imageUrl);
+    setImageFinderFeedback(null);
     try {
-      await onGenerateBatch(catalogItem.batchNumber);
+      const res = await onQuickAttachImage(catalogItem.id, {
+        ...candidate,
+        alsoDownloadFile: false,
+      });
+      setImageFinderFeedback({ ok: res.ok, text: res.message });
+      if (res.ok) {
+        setImgFailed(false);
+        setShowImageFinder(false);
+      }
     } finally {
-      setIsGenerating(false);
+      setAttachingImageUrl(null);
     }
+  };
+
+  const handleAttachDirectUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = directImageUrl.trim();
+    if (!clean || !onQuickAttachImage) return;
+    await handleAttachCandidate({
+      imageUrl: clean,
+      sourceUrl: clean,
+      title: articleDisplayTitle,
+      sourceName: (() => {
+        try {
+          return new URL(clean).hostname;
+        } catch {
+          return 'Sumber Web';
+        }
+      })(),
+    });
   };
 
   const tocSections = [
@@ -293,14 +378,14 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
         : 'h-56';
 
   return (
-    <div className={`${containerWidthClass} mx-auto px-4 sm:px-6 py-8`}>
+    <div className={`${containerWidthClass} mx-auto px-3 sm:px-6 py-4 sm:py-8`}>
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-stone-200 dark:border-stone-800">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-4 pb-4 sm:pb-6 border-b border-stone-200 dark:border-stone-800">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-100/70 dark:bg-stone-900 text-stone-800 dark:text-stone-200 hover:bg-stone-200/70 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-100/70 dark:bg-stone-900 text-stone-800 dark:text-stone-200 hover:bg-stone-200/70 dark:hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
             Kembali
@@ -308,38 +393,59 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
           <button
             type="button"
             onClick={() => onSelectCategory(category.id)}
-            className="text-sm text-stone-600 dark:text-stone-400 hover:text-emerald-800 dark:hover:text-emerald-400 transition-colors underline-offset-4 hover:underline truncate max-w-[260px]"
+            className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 hover:text-emerald-800 dark:hover:text-emerald-400 transition-colors underline-offset-4 hover:underline truncate max-w-[180px] sm:max-w-[280px]"
           >
             {category.id}. {category.name}
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {content && (
-            <button
-              type="button"
-              onClick={onEditArticle}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg bg-emerald-900 dark:bg-emerald-600 text-white hover:bg-emerald-800 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Edit3 className="w-4 h-4" />
-              Edit Artikel
-            </button>
-          )}
-          {content && (
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg border border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Printer className="w-4 h-4" />
-              Cetak Panduan
-            </button>
-          )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onEditArticle}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg bg-emerald-900 dark:bg-emerald-600 text-white hover:bg-emerald-800 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Edit3 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            Edit Artikel
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="hidden sm:inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg border border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-900 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Printer className="w-4 h-4" />
+            Cetak Panduan
+          </button>
         </div>
       </div>
 
+      {/* Mobile Portrait Section Jumper */}
+      <div className="lg:hidden mt-3 mb-1">
+        <select
+          aria-label="Lompat ke bagian artikel"
+          defaultValue=""
+          onChange={(e) => {
+            const targetId = e.target.value;
+            if (!targetId) return;
+            const el = document.getElementById(targetId);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            e.target.value = '';
+          }}
+          className="w-full px-3 py-2 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200"
+        >
+          <option value="" disabled>
+            Lompat ke Bagian Artikel...
+          </option>
+          {tocSections.map((sec) => (
+            <option key={sec.id} value={sec.id}>
+              {sec.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* Main Reading Canvas */}
-      <div className={`grid grid-cols-1 ${settings.readingMode || !settings.showMetadataPanel ? '' : 'lg:grid-cols-12'} gap-10 pt-8 items-start`}>
+      <div className={`grid grid-cols-1 ${settings.readingMode || !settings.showMetadataPanel ? '' : 'lg:grid-cols-12'} gap-8 lg:gap-10 pt-4 sm:pt-8 items-start`}>
         <article className={`${settings.readingMode || !settings.showMetadataPanel ? 'max-w-3xl mx-auto w-full' : 'lg:col-span-8 max-w-prose'} ${fontFamilyClass}`}>
           {/* Unboxed Metadata Line */}
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-stone-500 dark:text-stone-400 mb-3 tabular-nums">
@@ -520,34 +626,42 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                         className={`w-full ${imageHeightClass} md:h-full object-cover`}
                       />
                     ) : (
-                      <div className="p-5 text-center space-y-2.5">
+                      <div className="p-4 sm:p-5 text-center space-y-2.5">
                         <ImageOff className="w-8 h-8 text-stone-400 mx-auto" />
                         <div className="text-xs font-mono font-semibold text-stone-700 dark:text-stone-300">
                           IMAGE_MISSING
                         </div>
                         <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-relaxed">
-                          Foto dokumentasi asli <em>{wiki.latinName}</em> belum tersedia. Sistem tidak memasang foto spesies lain agar identifikasi tetap akurat.
+                          Foto dokumentasi asli <em>{wiki.latinName}</em> belum tersedia. Unduh otomatis dengan nama file relevan: <code className="font-mono">{relevantFilename}</code>.
                         </p>
-                        {onOpenBrowserUrl && (
-                          <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                        <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                          {onQuickAttachImage && (
                             <button
                               type="button"
-                              onClick={() => onOpenBrowserUrl(buildGoogleImagesSearchUrl(imageSearchQuery))}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-emerald-900 dark:bg-emerald-600 text-white hover:bg-emerald-800"
+                              onClick={() => handleFindOnlineImages(true)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-900 dark:bg-emerald-600 text-white hover:bg-emerald-800"
                             >
-                              <Search className="w-3 h-3" />
-                              Cari Gambar di Google
+                              <Download className="w-3.5 h-3.5" />
+                              {settings.appMode === 'offline'
+                                ? 'Aktifkan Online & Cari Foto'
+                                : 'Cari & Pasang Foto (1 Klik)'}
                             </button>
+                          )}
+                          {(onQuickSearchBrowserImages || onOpenBrowserUrl) && (
                             <button
                               type="button"
-                              onClick={() => onOpenBrowserUrl(buildWikimediaCommonsSearchUrl(imageSearchQuery))}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100"
+                              onClick={() =>
+                                onQuickSearchBrowserImages
+                                  ? onQuickSearchBrowserImages(catalogItem, imageSearchQuery)
+                                  : onOpenBrowserUrl?.(buildGoogleImagesSearchUrl(imageSearchQuery))
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:bg-stone-100"
                             >
                               <Globe className="w-3 h-3" />
-                              Wikimedia Commons
+                              Browser Gambar
                             </button>
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -595,23 +709,47 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   </dl>
                 </div>
               </div>
-              {(settings.showImageSource || settings.showImageLicense) && (
-                <div className="px-4 py-2 text-[11px] text-stone-500 dark:text-stone-400 border-t border-stone-200 dark:border-stone-800 bg-stone-100/70 dark:bg-stone-950/60">
-                  {photoPath && photoSource ? (
-                    <>
-                      {settings.showImageSource && (
-                        <span>
-                          Sumber Visual: {photoSource} · Pembuat: {imageRecord?.creator ?? 'Tim OSI'}
-                        </span>
+              {(settings.showImageSource || settings.showImageLicense || (photoPath && !imgFailed)) && (
+                <div className="px-4 py-2 text-[11px] text-stone-500 dark:text-stone-400 border-t border-stone-200 dark:border-stone-800 bg-stone-100/70 dark:bg-stone-950/60 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    {photoPath && photoSource ? (
+                      <>
+                        {settings.showImageSource && (
+                          <span>
+                            Sumber Visual: {photoSource} · Pembuat: {imageRecord?.creator ?? 'Tim OSI'}
+                          </span>
+                        )}
+                        {settings.showImageLicense && (
+                          <span> · Lisensi: {imageRecord?.license ?? 'CC0 1.0 Public Domain'}</span>
+                        )}
+                      </>
+                    ) : (
+                      <span>
+                        Status Metadata Visual: IMAGE_MISSING — Membutuhkan foto spesies terverifikasi.
+                      </span>
+                    )}
+                  </div>
+                  {photoPath && !imgFailed && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => triggerWebpFileDownload(photoPath, relevantFilename)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:border-emerald-700"
+                      >
+                        <Download className="w-3 h-3" />
+                        Unduh {relevantFilename}
+                      </button>
+                      {onQuickAttachImage && (
+                        <button
+                          type="button"
+                          onClick={() => handleFindOnlineImages(true)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-700/40 text-emerald-800 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                        >
+                          <Search className="w-3 h-3" />
+                          Ganti Foto
+                        </button>
                       )}
-                      {settings.showImageLicense && (
-                        <span> · Lisensi: {imageRecord?.license ?? 'CC0 1.0 Public Domain'}</span>
-                      )}
-                    </>
-                  ) : (
-                    <span>
-                      Status Metadata Visual: IMAGE_MISSING — Membutuhkan foto spesies terverifikasi (Wikimedia Commons / GBIF / iNaturalist).
-                    </span>
+                    </div>
                   )}
                 </div>
               )}
@@ -620,7 +758,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
           {/* Media Documentation for non-wiki & relevant SVG diagram */}
           {settings.showImages && (!wiki || (showSvgPlate && !svgFailed)) && (
-            <div className={`mb-8 grid gap-4 ${photoPath && showSvgPlate && !wiki ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}>
+            <div className={`mb-6 grid gap-4 ${photoPath && showSvgPlate && !wiki ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}>
               {!wiki && (
                 <figure>
                   <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-100 dark:bg-stone-900 aspect-[16/9] relative">
@@ -633,34 +771,42 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center bg-stone-100 dark:bg-stone-900">
-                        <ImageOff className="w-8 h-8 text-stone-400 mb-2" />
+                      <div className="w-full h-full flex flex-col items-center justify-center p-4 sm:p-5 text-center bg-stone-100 dark:bg-stone-900">
+                        <ImageOff className="w-7 h-7 sm:w-8 sm:h-8 text-stone-400 mb-1.5" />
                         <p className="text-xs font-mono font-semibold text-stone-700 dark:text-stone-300">
                           Status Visual: IMAGE_MISSING
                         </p>
-                        <p className="text-xs text-stone-500 mt-1 max-w-sm">
-                          Foto dokumentasi objek spesifik belum tersedia. Gunakan unggahan gambar manual melalui Editor Artikel apabila diperlukan.
+                        <p className="text-[11px] sm:text-xs text-stone-500 mt-1 max-w-sm">
+                          Klik di bawah untuk mengunduh foto otomatis dengan nama <code className="font-mono">{relevantFilename}</code> langsung ke artikel.
                         </p>
-                        {onOpenBrowserUrl && (
-                          <div className="flex flex-wrap justify-center gap-2 mt-3">
+                        <div className="flex flex-wrap justify-center gap-2 mt-3">
+                          {onQuickAttachImage && (
                             <button
                               type="button"
-                              onClick={() => onOpenBrowserUrl(buildGoogleImagesSearchUrl(imageSearchQuery))}
+                              onClick={() => handleFindOnlineImages(true)}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-900 dark:bg-emerald-600 text-white hover:bg-emerald-800"
                             >
-                              <Search className="w-3.5 h-3.5" />
-                              Cari Gambar di Google
+                              <Download className="w-3.5 h-3.5" />
+                              {settings.appMode === 'offline'
+                                ? 'Aktifkan Online & Cari Foto'
+                                : 'Cari & Pasang Foto (1 Klik)'}
                             </button>
+                          )}
+                          {(onQuickSearchBrowserImages || onOpenBrowserUrl) && (
                             <button
                               type="button"
-                              onClick={() => onOpenBrowserUrl(buildWikimediaCommonsSearchUrl(imageSearchQuery))}
+                              onClick={() =>
+                                onQuickSearchBrowserImages
+                                  ? onQuickSearchBrowserImages(catalogItem, imageSearchQuery)
+                                  : onOpenBrowserUrl?.(buildGoogleImagesSearchUrl(imageSearchQuery))
+                              }
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-800 dark:text-stone-200 hover:bg-stone-200/70"
                             >
                               <Globe className="w-3.5 h-3.5" />
-                              Wikimedia Commons
+                              Browser Gambar
                             </button>
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </div>
                     )}
                     {photoPath && photoOrigin && (
@@ -674,11 +820,35 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                       </span>
                     )}
                   </div>
-                  {(settings.showImageSource || settings.showImageLicense) && (
-                    <figcaption className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                      {photoPath && photoSource
-                        ? `Sumber: ${photoSource} · Pembuat: ${imageRecord?.creator ?? 'Tim OSI'}${settings.showImageLicense ? ` · Lisensi: ${imageRecord?.license ?? 'CC0 1.0'}` : ''}`
-                        : 'Status Foto Objek: IMAGE_MISSING (Menunggu dokumentasi foto terverifikasi)'}
+                  {(settings.showImageSource || settings.showImageLicense || (photoPath && !imgFailed)) && (
+                    <figcaption className="mt-2 text-xs text-stone-500 dark:text-stone-400 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {photoPath && photoSource
+                          ? `Sumber: ${photoSource} · Pembuat: ${imageRecord?.creator ?? 'Tim OSI'}${settings.showImageLicense ? ` · Lisensi: ${imageRecord?.license ?? 'CC0 1.0'}` : ''}`
+                          : 'Status Foto Objek: IMAGE_MISSING (Menunggu dokumentasi foto terverifikasi)'}
+                      </span>
+                      {photoPath && !imgFailed && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => triggerWebpFileDownload(photoPath, relevantFilename)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 hover:border-emerald-700"
+                          >
+                            <Download className="w-3 h-3" />
+                            Unduh .webp
+                          </button>
+                          {onQuickAttachImage && (
+                            <button
+                              type="button"
+                              onClick={() => handleFindOnlineImages(true)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-700/40 text-emerald-800 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                            >
+                              <Search className="w-3 h-3" />
+                              Ganti Foto
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </figcaption>
                   )}
                 </figure>
@@ -709,42 +879,124 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             </div>
           )}
 
-          {!content ? (
-            <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-100/70 dark:bg-stone-900 p-6 sm:p-8 my-6">
-              <div className="flex items-start gap-3 mb-4">
-                <FilePlus2 className="w-6 h-6 text-emerald-800 dark:text-emerald-400 shrink-0 mt-0.5" />
+          {/* Inline 1-Click Image Finder & Downloader Drawer inside ArticleReader */}
+          {showImageFinder && onQuickAttachImage && (
+            <section
+              aria-label="Pengunduh Foto Artikel 1 Klik"
+              className="mb-8 rounded-xl border border-emerald-700/40 bg-emerald-50/50 dark:bg-emerald-950/25 p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-lg font-serif font-semibold text-stone-900 dark:text-stone-100">
-                    Artikel Ini Terdaftar di Katalog Master (Batch {catalogItem.batchNumber})
-                  </h2>
-                  <p className="text-sm text-stone-600 dark:text-stone-400 mt-1 leading-relaxed">
-                    Klik tombol di bawah untuk mengompilasi bagian lengkap artikel ini ke penyimpanan offline lokal Anda.
+                  <h3 className="text-sm font-semibold text-emerald-950 dark:text-emerald-200">
+                    Pasang Foto Otomatis — <code className="font-mono text-xs">{relevantFilename}</code>
+                  </h3>
+                  <p className="text-xs text-stone-600 dark:text-stone-400">
+                    Klik sekali pada gambar di bawah untuk mengunduh, mengompres ke WebP, dan langsung menyimpannya ke artikel ini.
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setShowImageFinder(false)}
+                  className="text-xs px-2.5 py-1 rounded-md border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300"
+                >
+                  Tutup
+                </button>
               </div>
 
-              <div className="flex flex-wrap gap-3 mt-5">
-                <button
-                  type="button"
-                  disabled={isGenerating}
-                  onClick={handleGenerateOne}
-                  className="px-4 py-2.5 text-sm font-medium rounded-lg bg-emerald-900 dark:bg-emerald-600 text-white hover:bg-emerald-800 dark:hover:bg-emerald-500 disabled:opacity-50 transition-colors whitespace-nowrap"
+              {settings.appMode === 'offline' && (
+                <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-amber-900 dark:text-amber-200">
+                    Mode OFFLINE aktif — aktifkan Mode Online agar bisa mengunduh gambar.
+                  </span>
+                  {onToggleAppMode && (
+                    <button
+                      type="button"
+                      onClick={() => handleFindOnlineImages(true)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-900 text-white font-medium"
+                    >
+                      <Wifi className="w-3.5 h-3.5" />
+                      Aktifkan Online Sekarang
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {imageFinderFeedback && (
+                <div
+                  className={`p-2.5 rounded-lg text-xs border ${
+                    imageFinderFeedback.ok
+                      ? 'border-emerald-600/40 bg-emerald-100/70 dark:bg-emerald-900/40 text-emerald-950 dark:text-emerald-200'
+                      : 'border-rose-500/40 bg-rose-100/70 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200'
+                  }`}
                 >
-                  {isGenerating ? 'Menyusun...' : `Buat & Validasi Artikel #${catalogItem.id}`}
-                </button>
+                  {imageFinderFeedback.text}
+                </div>
+              )}
+
+              <form onSubmit={handleAttachDirectUrl} className="flex flex-wrap gap-2">
+                <input
+                  type="url"
+                  value={directImageUrl}
+                  onChange={(e) => setDirectImageUrl(e.target.value)}
+                  placeholder="Atau tempel URL gambar langsung https://..."
+                  className="flex-1 min-w-[200px] px-3 py-2 text-xs font-mono rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100"
+                />
                 <button
-                  type="button"
-                  disabled={isGenerating}
-                  onClick={handleGenerateThisBatch}
-                  className="px-4 py-2.5 text-sm font-medium rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                  type="submit"
+                  disabled={!directImageUrl.trim() || Boolean(attachingImageUrl)}
+                  className="px-3 py-2 text-xs font-medium rounded-lg bg-emerald-900 dark:bg-emerald-600 text-white disabled:opacity-40"
                 >
-                  Buat Sekaligus Batch {catalogItem.batchNumber} ({batchArticleCount} Artikel)
+                  Unduh URL &amp; Pasang
                 </button>
-              </div>
-            </div>
-          ) : (
+              </form>
+
+              {isSearchingImages ? (
+                <div className="py-6 text-center text-xs text-stone-500">
+                  Mencari gambar relevan untuk &ldquo;{imageSearchQuery}&rdquo;...
+                </div>
+              ) : imageCandidates.length > 0 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {imageCandidates.map((cand) => {
+                    const isBusy = attachingImageUrl === cand.imageUrl;
+                    return (
+                      <div
+                        key={cand.imageUrl}
+                        className="rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-950 overflow-hidden flex flex-col"
+                      >
+                        <img
+                          src={`/api/browser-proxy?url=${encodeURIComponent(cand.imageUrl)}`}
+                          alt={cand.title}
+                          loading="lazy"
+                          className="w-full h-28 object-cover bg-stone-100 dark:bg-stone-900"
+                        />
+                        <div className="p-2 flex-1 flex flex-col gap-1">
+                          <div className="text-[11px] font-medium text-stone-900 dark:text-stone-100 line-clamp-2">
+                            {cand.title}
+                          </div>
+                          <div className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400">
+                            {cand.sourceName}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={Boolean(attachingImageUrl)}
+                            onClick={() => handleAttachCandidate(cand)}
+                            className="mt-auto w-full inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md bg-emerald-900 dark:bg-emerald-600 text-white text-[11px] font-medium hover:bg-emerald-800 disabled:opacity-50"
+                          >
+                            <Download className="w-3 h-3" />
+                            {isBusy ? 'Menyimpan...' : 'Unduh & Pasang'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </section>
+          )}
+
+          {effectiveContent && (
             <div className={`space-y-8 text-stone-800 dark:text-stone-200 leading-relaxed ${fontSizeClass}`}>
-              {content.risksAndSafety.level !== 'Rendah' && (
+              {effectiveContent.risksAndSafety.level !== 'Rendah' && (
                 <section
                   id="peringatan-awal"
                   className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/40 p-5"
@@ -753,10 +1005,10 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     <ShieldAlert className="w-5 h-5 text-amber-800 dark:text-amber-400 shrink-0 mt-0.5" />
                     <div>
                       <h2 className="text-sm font-semibold text-amber-950 dark:text-amber-200">
-                        Peringatan Keselamatan Penting (Tingkat Risiko: {content.risksAndSafety.level})
+                        Peringatan Keselamatan Penting (Tingkat Risiko: {effectiveContent.risksAndSafety.level})
                       </h2>
                       <p className="text-sm text-amber-900 dark:text-amber-300 mt-1">
-                        {content.risksAndSafety.warnings[0]}
+                        {effectiveContent.risksAndSafety.warnings[0]}
                       </p>
                     </div>
                   </div>
@@ -768,12 +1020,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   {wiki ? '01. Ringkasan Spesies & Tujuan Kajian' : '01. Tujuan Pembelajaran'}
                 </h2>
                 <ul className="list-disc pl-5 space-y-2">
-                  {content.learningObjectives.map((obj, idx) => (
+                  {effectiveContent.learningObjectives.map((obj, idx) => (
                     <li key={idx}>
                       <WikiLinkedText
                         text={obj}
                         currentArticleId={catalogItem.id}
-                        customLinks={content.customLinks}
+                        customLinks={effectiveContent.customLinks}
                         onSelectArticle={onSelectArticle}
                         defaultOpenNewTab={defaultNewTab}
                         maxLinks={3}
@@ -788,7 +1040,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   {wiki ? '02. Taksonomi, Habitat, dan Data Lapangan' : '02. Daftar Peralatan dan Bahan yang Dibutuhkan'}
                 </h2>
                 <ul className="list-disc pl-5 space-y-2">
-                  {content.toolsAndMaterials.map((item, idx) => (
+                  {effectiveContent.toolsAndMaterials.map((item, idx) => (
                     <li key={idx}>{item}</li>
                   ))}
                 </ul>
@@ -799,12 +1051,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   {wiki ? '03. Deskripsi Ilmiah, Morfologi, dan Ekologi' : '03. Penjelasan Dasar'}
                 </h2>
                 <div className={spacingClass}>
-                  {content.basicExplanation.map((para, idx) => (
+                  {effectiveContent.basicExplanation.map((para, idx) => (
                     <p key={idx}>
                       <WikiLinkedText
                         text={para}
                         currentArticleId={catalogItem.id}
-                        customLinks={content.customLinks}
+                        customLinks={effectiveContent.customLinks}
                         onSelectArticle={onSelectArticle}
                         defaultOpenNewTab={defaultNewTab}
                         maxLinks={5}
@@ -815,9 +1067,9 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               </section>
 
               {/* Structured Tables */}
-              {content.tables && content.tables.length > 0 && (
+              {effectiveContent.tables && effectiveContent.tables.length > 0 && (
                 <section className="pt-4 border-t border-stone-200 dark:border-stone-800 space-y-4">
-                  {content.tables.map((tbl, idx) => (
+                  {effectiveContent.tables.map((tbl, idx) => (
                     <div key={idx} className="overflow-x-auto rounded-xl border border-stone-200 dark:border-stone-800">
                       <div className="px-4 py-2.5 bg-stone-100/80 dark:bg-stone-900 text-sm font-serif font-semibold text-stone-900 dark:text-stone-100 border-b border-stone-200 dark:border-stone-800">
                         {tbl.title}
@@ -854,7 +1106,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   {wiki ? '04. Panduan Identifikasi & Pengamatan Lapangan' : '04. Langkah-Langkah Pelaksanaan'}
                 </h2>
                 <ol className="space-y-4">
-                  {content.executionSteps.map((step) => (
+                  {effectiveContent.executionSteps.map((step) => (
                     <li
                       key={step.stepNumber}
                       className="rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/50 p-4"
@@ -869,7 +1121,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                         <WikiLinkedText
                           text={step.detail}
                           currentArticleId={catalogItem.id}
-                          customLinks={content.customLinks}
+                          customLinks={effectiveContent.customLinks}
                           onSelectArticle={onSelectArticle}
                           defaultOpenNewTab={defaultNewTab}
                           maxLinks={3}
@@ -885,12 +1137,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   05. Teknik dan Metode Alternatif
                 </h2>
                 <ul className="list-disc pl-5 space-y-2">
-                  {content.alternativeMethods.map((m, idx) => (
+                  {effectiveContent.alternativeMethods.map((m, idx) => (
                     <li key={idx}>
                       <WikiLinkedText
                         text={m}
                         currentArticleId={catalogItem.id}
-                        customLinks={content.customLinks}
+                        customLinks={effectiveContent.customLinks}
                         onSelectArticle={onSelectArticle}
                         defaultOpenNewTab={defaultNewTab}
                         maxLinks={3}
@@ -905,12 +1157,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   06. Contoh Penerapan di Kehidupan Nyata
                 </h2>
                 <ul className="list-disc pl-5 space-y-2">
-                  {content.realWorldExamples.map((ex, idx) => (
+                  {effectiveContent.realWorldExamples.map((ex, idx) => (
                     <li key={idx}>
                       <WikiLinkedText
                         text={ex}
                         currentArticleId={catalogItem.id}
-                        customLinks={content.customLinks}
+                        customLinks={effectiveContent.customLinks}
                         onSelectArticle={onSelectArticle}
                         defaultOpenNewTab={defaultNewTab}
                         maxLinks={3}
@@ -925,7 +1177,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   07. Kesalahan yang Harus Dihindari
                 </h2>
                 <ul className="list-disc pl-5 space-y-2">
-                  {content.mistakesToAvoid.map((m, idx) => (
+                  {effectiveContent.mistakesToAvoid.map((m, idx) => (
                     <li key={idx}>{m}</li>
                   ))}
                 </ul>
@@ -942,12 +1194,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   </h2>
                 </div>
                 <ul className="list-disc pl-5 space-y-2 text-sm sm:text-[15px] text-rose-950 dark:text-rose-200 mb-3">
-                  {content.risksAndSafety.warnings.map((w, idx) => (
+                  {effectiveContent.risksAndSafety.warnings.map((w, idx) => (
                     <li key={idx}>{w}</li>
                   ))}
                 </ul>
                 <p className="text-sm font-medium text-rose-950 dark:text-rose-100 pt-3 border-t border-rose-200 dark:border-rose-900/60">
-                  Tindakan Darurat: {content.risksAndSafety.emergencyAction}
+                  Tindakan Darurat: {effectiveContent.risksAndSafety.emergencyAction}
                 </p>
               </section>
 
@@ -956,12 +1208,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   09. Tips untuk Kondisi Indonesia &amp; Daerah Tropis
                 </h2>
                 <ul className="list-disc pl-5 space-y-2">
-                  {content.indonesiaTips.map((tip, idx) => (
+                  {effectiveContent.indonesiaTips.map((tip, idx) => (
                     <li key={idx}>
                       <WikiLinkedText
                         text={tip}
                         currentArticleId={catalogItem.id}
-                        customLinks={content.customLinks}
+                        customLinks={effectiveContent.customLinks}
                         onSelectArticle={onSelectArticle}
                         defaultOpenNewTab={defaultNewTab}
                         maxLinks={3}
@@ -977,8 +1229,8 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     10. Diagram Konsep Offline
                   </h2>
                   <TechnicalDiagram
-                    type={content.illustration.diagramType}
-                    title={content.title}
+                    type={effectiveContent.illustration.diagramType}
+                    title={effectiveContent.title}
                   />
                 </section>
               )}
@@ -989,7 +1241,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     11. Sumber Referensi Terpercaya
                   </h2>
                   <ul className="space-y-3 text-sm">
-                    {content.references.map((ref, idx) => (
+                    {effectiveContent.references.map((ref, idx) => (
                       <li
                         key={idx}
                         className="pb-3 border-b border-stone-200/70 dark:border-stone-800/70 last:border-b-0"
@@ -1208,7 +1460,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 <div className="flex justify-between gap-4 pb-2 border-b border-stone-200/80 dark:border-stone-800">
                   <dt className="text-stone-500 dark:text-stone-400">Versi / Sumber</dt>
                   <dd className="font-mono text-xs text-stone-900 dark:text-stone-100">
-                    v{content?.version ?? 1} · {content?.editSource ?? 'SYSTEM'}
+                    v{effectiveContent.version ?? 1} · {content ? effectiveContent.editSource : 'ON_DEMAND'}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4 pb-2 border-b border-stone-200/80 dark:border-stone-800">
@@ -1230,35 +1482,31 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     {photoPath ? (isAiImage ? 'AI_GENERATED' : 'ORIGINAL_PHOTO') : 'IMAGE_MISSING'}
                   </dd>
                 </div>
-                {content && (
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-stone-500 dark:text-stone-400">Ukuran HTML</dt>
-                    <dd className="font-mono tabular-nums text-stone-900 dark:text-stone-100">
-                      {(content.byteSize / 1024).toFixed(1)} KB
-                    </dd>
-                  </div>
-                )}
+                <div className="flex justify-between gap-4">
+                  <dt className="text-stone-500 dark:text-stone-400">Nama File Foto</dt>
+                  <dd className="font-mono text-[11px] truncate max-w-[180px] text-stone-900 dark:text-stone-100" title={relevantFilename}>
+                    {relevantFilename}
+                  </dd>
+                </div>
               </dl>
             </div>
 
-            {content && (
-              <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-stone-900/60 p-5">
-                <h3 className="text-xs font-mono uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-3">
-                  Daftar Isi Artikel
-                </h3>
-                <nav className="space-y-1.5">
-                  {tocSections.map((sec) => (
-                    <a
-                      key={sec.id}
-                      href={`#${sec.id}`}
-                      className="block text-sm text-stone-600 dark:text-stone-300 hover:text-emerald-800 dark:hover:text-emerald-400 py-0.5 transition-colors"
-                    >
-                      {sec.label}
-                    </a>
-                  ))}
-                </nav>
-              </div>
-            )}
+            <div className="hidden lg:block rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-stone-900/60 p-5">
+              <h3 className="text-xs font-mono uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-3">
+                Daftar Isi Artikel
+              </h3>
+              <nav className="space-y-1.5">
+                {tocSections.map((sec) => (
+                  <a
+                    key={sec.id}
+                    href={`#${sec.id}`}
+                    className="block text-sm text-stone-600 dark:text-stone-300 hover:text-emerald-800 dark:hover:text-emerald-400 py-0.5 transition-colors"
+                  >
+                    {sec.label}
+                  </a>
+                ))}
+              </nav>
+            </div>
           </aside>
         )}
       </div>
