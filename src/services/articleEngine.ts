@@ -563,7 +563,7 @@ export function rebuildArticleHtml(
   ${section2Html}
 
   <section id="penjelasan-dasar">
-    <h2>3. Penjelasan Dasar</h2>
+    <h2>3. ${articleType === 'WHO_IS' ? 'Biografi, Sejarah, Temuan &amp; Warisan' : article.entitySubtype === 'country' ? 'Profil Negara, Sejarah &amp; Geografi' : article.entitySubtype === 'glossary-term' ? 'Penjelasan Istilah &amp; Konteks Penggunaan' : wiki ? 'Deskripsi Ilmiah, Sejarah, Morfologi &amp; Ekologi' : 'Penjelasan Dasar'}</h2>
     ${article.basicExplanation.map((p) => `<p>${injectWikiLinksHtml(p, article.id, 4, customLinks)}</p>`).join('\n    ')}
   </section>
 

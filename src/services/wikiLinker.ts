@@ -92,6 +92,7 @@ const GENERIC_BLACKLIST = new Set([
   'tropis',
   'banjir',
   'fermentasi',
+  'pasang',
 ]);
 
 // Verified 1:1 target IDs matched strictly to actual article titles in ARTICLE_CATALOG
@@ -156,7 +157,13 @@ function getBuckets(): Map<string, WikiLinkTarget[]> {
   const seenPhrases = new Set<string>();
   const catalog = getCombinedCatalog();
 
-  const registerPhrase = (phraseRaw: string, articleId: string, title: string, categoryName: string) => {
+  const registerPhrase = (
+    phraseRaw: string,
+    articleId: string,
+    title: string,
+    categoryName: string,
+    minSingleWordLen = 6
+  ) => {
     const phrase = phraseRaw.trim();
     const phraseLower = phrase.toLowerCase();
     if (phraseLower.length < 5) return;
@@ -166,7 +173,7 @@ function getBuckets(): Map<string, WikiLinkTarget[]> {
 
     const words = phraseLower.split(/\s+/).filter(Boolean);
     if (words.length === 0 || words.length > 5) return;
-    if (words.length === 1 && phraseLower.length < 6) return;
+    if (words.length === 1 && phraseLower.length < minSingleWordLen) return;
 
     seenPhrases.add(phraseLower);
     const firstWord = words[0];
@@ -190,8 +197,23 @@ function getBuckets(): Map<string, WikiLinkTarget[]> {
     }
   }
 
-  // 2. Register Wikipedia Flora & Fauna species entries + user-created article titles
+  // 2. Register Wikipedia Flora & Fauna species entries + Glossary terms (615–623) + user-created titles
   for (const item of catalog) {
+    if (item.categoryId >= 615 && item.categoryId <= 623) {
+      const baseTitle = item.title.split(':')[0].split('/')[0].trim();
+      const cleanedGlossary = cleanCommonPhrase(baseTitle);
+      if (cleanedGlossary && !cleanedGlossary.toLowerCase().includes(' vs ')) {
+        registerPhrase(cleanedGlossary, item.id, item.title, item.categoryName, 5);
+      }
+      const parenMatch = item.title.match(/\(([^)]{4,32})\)/);
+      if (parenMatch) {
+        const alias = parenMatch[1].trim();
+        if (!GENERIC_BLACKLIST.has(alias.toLowerCase())) {
+          registerPhrase(alias, item.id, item.title, item.categoryName, 5);
+        }
+      }
+    }
+
     if (item.isUserCreated) {
       const cleaned = cleanCommonPhrase(item.title);
       if (cleaned.split(/\s+/).length >= 2) {

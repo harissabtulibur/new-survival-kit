@@ -29,6 +29,7 @@ import { ArticleEditor } from './components/ArticleEditor';
 import { ArticleReader } from './components/ArticleReader';
 import { ChromeTabBar } from './components/ChromeTabBar';
 import { CollapsibleSidebar } from './components/CollapsibleSidebar';
+import { DeviceStatusClockBattery } from './components/DeviceStatusClockBattery';
 import { Directory1500 } from './components/Directory1500';
 import { ManagementConsole } from './components/ManagementConsole';
 import { SettingsView } from './components/SettingsView';
@@ -1827,17 +1828,23 @@ export default function App() {
               </span>
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
+              <DeviceStatusClockBattery />
+              <span className="text-stone-300 dark:text-stone-700" aria-hidden="true">
+                |
+              </span>
               <span className="inline-flex items-center gap-1.5 font-medium text-stone-700 dark:text-stone-300">
                 {isOnline ? (
                   <>
                     <Wifi className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                    <span>Online · Lokal Aktif</span>
+                    <span className="hidden sm:inline">Online · Lokal Aktif</span>
+                    <span className="sm:hidden">Online</span>
                   </>
                 ) : (
                   <>
                     <WifiOff className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
-                    <span>Offline Lokal Aktif</span>
+                    <span className="hidden sm:inline">Offline Lokal Aktif</span>
+                    <span className="sm:hidden">Offline</span>
                   </>
                 )}
               </span>

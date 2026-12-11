@@ -3,13 +3,24 @@
   "shortName": "Survival OSI",
   "appId": "com.harissabtulibur.offlinesurvival",
   "windowsGuid": "d9f4a8e2-7c31-4b65-9e18-2f8a3c1d4e90",
-  "version": "2.3.0",
-  "buildNumber": 5,
+  "version": "2.4.0",
+  "buildNumber": 6,
   "dbSchemaVersion": 3,
   "categorySchemaVersion": 4,
   "author": "harissabtulibur",
-  "releaseDate": "2026-12-07",
+  "releaseDate": "2026-12-11",
   "changelog": [
+    {
+      "version": "2.4.0",
+      "buildNumber": 6,
+      "date": "2026-12-11",
+      "notes": [
+        "Mode Fullscreen sejati di Android (menyembunyikan status/notification bar atas) dilengkapi indikator Jam, Tanggal, & Baterai langsung di UI aplikasi.",
+        "Pendalaman artikel ensiklopedia WHAT IS & WHO IS (termasuk sejarah tokoh, temuan/karya utama, sejarah negara, serta sejarah botani/zoologi flora & fauna berbasis fakta).",
+        "Penambahan kategori Ensiklopedia Istilah 001–003 (180 istilah kunci terindeks di seluruh artikel beserta tautan otomatis antar-artikel).",
+        "Perbaikan kata kunci 1-Click Image menggunakan judul artikel saja tanpa menyertakan nama kategori, serta peningkatan persistensi tanda tangan APK agar update berjalan in-place tanpa install ulang."
+      ]
+    },
     {
       "version": "2.3.0",
       "buildNumber": 5,

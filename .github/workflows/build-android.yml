@@ -57,6 +57,13 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Cache fallback Android keystore for in-place updates
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 == '' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.android
+          key: osi-android-debug-keystore-v1
+
       - name: Restore persistent release keystore (if secret configured)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -64,7 +71,7 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
           else
-            echo "ANDROID_KEYSTORE_BASE64 secret not set; falling back to debug keystore."
+            echo "ANDROID_KEYSTORE_BASE64 secret not set; reusing cached debug keystore (~/.android) for consistent APK signing."
           fi
 
       - name: Build Android APK

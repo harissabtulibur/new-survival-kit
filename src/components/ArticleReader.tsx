@@ -33,6 +33,7 @@ import {
   getCombinedCatalog,
 } from '../services/catalogRegistry';
 import {
+  buildArticleImageSearchKeyword,
   buildGoogleImagesSearchUrl,
   buildRelevantImageFilename,
   searchOnlineImagesForArticle,
@@ -262,9 +263,10 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
     photoOrigin === 'Generate AI';
   const defaultNewTab = settings.linkBehavior === 'new-tab';
 
-  const imageSearchQuery = wiki
-    ? `${wiki.commonName} ${wiki.latinName}`
-    : `${articleDisplayTitle} ${category.name}`;
+  const imageSearchQuery = useMemo(
+    () => buildArticleImageSearchKeyword(articleDisplayTitle),
+    [articleDisplayTitle]
+  );
 
   const prevId =
     catalogItem.numericId > 1
@@ -1100,7 +1102,15 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
               <section id="dasar" className="pt-4 border-t border-stone-200 dark:border-stone-800">
                 <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
-                  {wiki ? '03. Deskripsi Ilmiah, Morfologi, dan Ekologi' : '03. Penjelasan Dasar'}
+                  {articleType === 'WHO_IS'
+                    ? '03. Biografi, Sejarah, Temuan & Warisan'
+                    : effectiveContent.entitySubtype === 'country'
+                      ? '03. Profil Negara, Sejarah & Geografi'
+                      : effectiveContent.entitySubtype === 'glossary-term'
+                        ? '03. Penjelasan Istilah & Konteks Penggunaan'
+                        : wiki
+                          ? '03. Deskripsi Ilmiah, Sejarah, Morfologi & Ekologi'
+                          : '03. Penjelasan Dasar'}
                 </h2>
                 <div className={spacingClass}>
                   {effectiveContent.basicExplanation.map((para, idx) => (

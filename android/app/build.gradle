@@ -14,8 +14,8 @@ android {
         targetSdk 35
         // versionCode & versionName disinkronkan otomatis oleh scripts/sync-version.mjs
         // Naikkan versionCode di setiap revisi build agar Android melakukan UPDATE tanpa install ulang.
-        versionCode 5
-        versionName "2.3.0"
+        versionCode 6
+        versionName "2.4.0"
 
         resValue "string", "app_version", versionName
         resValue "string", "app_author", "harissabtulibur"

@@ -394,6 +394,13 @@ export function buildStoredImageAsset(params: {
   };
 }
 
+export function buildArticleImageSearchKeyword(title: string): string {
+  return title
+    .replace(/\s*\((Artikel Induk|Ikhtisar|Daftar)[^)]*\)/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function buildGoogleImagesSearchUrl(query: string): string {
   return `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(query.trim())}`;
 }

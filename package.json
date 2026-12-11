@@ -1,7 +1,7 @@
 {
   "name": "offline-survival-internet",
   "private": true,
-  "version": "2.3.0",
+  "version": "2.4.0",
   "author": "harissabtulibur",
   "type": "module",
   "scripts": {

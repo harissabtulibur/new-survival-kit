@@ -21,6 +21,7 @@ import {
   generateFullCategoryInventoryReport,
 } from './classificationAudit';
 import {
+  buildArticleImageSearchKeyword,
   buildRelevantImageFilename,
   computeTextSha256,
   downloadAndCompressImageUrl,
@@ -30,7 +31,7 @@ import {
   buildFullBackupBundle,
   validateDatabaseBackupBundle,
 } from './storage';
-import { verifyCuratedSurvivalLinks } from './wikiLinker';
+import { findWikiSegments, verifyCuratedSurvivalLinks } from './wikiLinker';
 
 export interface VerificationSuiteContext {
   generatedArticles: Map<string, ArticleSectionContent>;
@@ -376,6 +377,37 @@ export async function runAutomatedVerificationSuite(
         ? `Offset paginasi konsisten (#${p1[0].article.id} -> #${p2[0].article.id}).`
         : 'Paginasi offset atau persistedIds gagal.',
       durationMs: Math.round(performance.now() - t0),
+      ranAt: now(),
+    });
+  }
+
+  // 8f. Encyclopedic Depth (<4000 words), Glossary Auto-Linking & Pure Title Image Search Keyword
+  {
+    const t0 = performance.now();
+    const imgKeyword = buildArticleImageSearchKeyword('Komodo (Artikel Induk · Reptil)');
+    const einstein = getCombinedCatalog().find((a) => a.title.toLowerCase().includes('albert einstein'));
+    const compiledWho = einstein ? compileArticleContent(einstein, 'offline-engine') : null;
+    const whoWords = compiledWho
+      ? compiledWho.basicExplanation.join(' ').split(/\s+/).filter(Boolean).length
+      : 0;
+    const wikiSegs = findWikiSegments('Proses Koagulasi, Torniket darurat, dan Awan Panas erupsi gunung.', undefined, 6);
+    const linkedTerms = wikiSegs.filter((s) => s.type === 'link').map((s) => s.text.toLowerCase());
+    const ok =
+      imgKeyword === 'Komodo' &&
+      Boolean(compiledWho) &&
+      whoWords >= 120 &&
+      whoWords <= 4000 &&
+      linkedTerms.includes('koagulasi') &&
+      linkedTerms.includes('torniket') &&
+      linkedTerms.includes('awan panas');
+    const elapsedMs = Math.round(performance.now() - t0);
+    results.push({
+      id: 'depth-glossary-and-image-keyword',
+      group: 'Artikel',
+      name: 'Kedalaman Sejarah WHO_IS/WHAT_IS (<=4000 Kata), Glosarium 621–623 & Kata Kunci Foto Murni',
+      status: ok ? 'PASS' : 'FAIL',
+      detail: `Kata kunci foto="${imgKeyword}" · Kedalaman WHO_IS (${einstein?.title ?? '-'}): ${whoWords} kata · Auto-tautan glosarium terdeteksi: [${linkedTerms.join(', ')}] (${elapsedMs} ms).`,
+      durationMs: elapsedMs,
       ranAt: now(),
     });
   }

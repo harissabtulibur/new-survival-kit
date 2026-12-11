@@ -26,6 +26,7 @@ import {
   getCombinedCategories,
 } from '../services/catalogRegistry';
 import {
+  buildArticleImageSearchKeyword,
   buildGoogleImagesSearchUrl,
   buildRelevantImageFilename,
   buildStoredImageAsset,
@@ -1432,11 +1433,7 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
                   type="button"
                   onClick={() =>
                     onOpenBrowserUrl(
-                      buildGoogleImagesSearchUrl(
-                        catalogItem.wikiMeta
-                          ? `${catalogItem.wikiMeta.commonName} ${catalogItem.wikiMeta.latinName}`
-                          : title
-                      )
+                      buildGoogleImagesSearchUrl(buildArticleImageSearchKeyword(title))
                     )
                   }
                   className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg bg-emerald-900 dark:bg-emerald-600 text-white hover:bg-emerald-800"
@@ -1448,11 +1445,7 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
                   type="button"
                   onClick={() =>
                     onOpenBrowserUrl(
-                      buildWikimediaCommonsSearchUrl(
-                        catalogItem.wikiMeta
-                          ? `${catalogItem.wikiMeta.commonName} ${catalogItem.wikiMeta.latinName}`
-                          : title
-                      )
+                      buildWikimediaCommonsSearchUrl(buildArticleImageSearchKeyword(title))
                     )
                   }
                   className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-900"

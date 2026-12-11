@@ -127,6 +127,7 @@ import { SCI_GLOSSARY_BIO_616 } from './sciGlossaryBio616';
 import { SCI_GLOSSARY_PHYS_617 } from './sciGlossaryPhys617';
 import { SCI_GLOSSARY_MED_618 } from './sciGlossaryMed618';
 import { SCI_GLOSSARY_IT_620 } from './sciGlossaryIT620';
+import { GLOSSARY_TERMS_621_623 } from './glossaryTerms621_623';
 
 // PENTING: FAUNA_MAMMALS_412_500_PART1 ditempatkan paling pertama agar ID induk primata (13666..13674) tetap persis sinkron.
 const ALL_ENCYCLOPEDIA_ENTRIES: CompactEntryInput[] = [
@@ -257,6 +258,7 @@ const ALL_ENCYCLOPEDIA_ENTRIES: CompactEntryInput[] = [
   ...SCI_GLOSSARY_PHYS_617,
   ...SCI_GLOSSARY_MED_618,
   ...SCI_GLOSSARY_IT_620,
+  ...GLOSSARY_TERMS_621_623,
 ];
 
 const BUILT = buildBatch(ALL_ENCYCLOPEDIA_ENTRIES, 13666);

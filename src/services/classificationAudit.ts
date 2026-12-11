@@ -94,7 +94,7 @@ const BIOGRAPHY_CATEGORIES = new Set([371, 372, 423, 424, 459, 570]);
 const COUNTRY_CATEGORIES = new Set([373, 425, 450, 451]);
 const LOCATION_CATEGORIES = new Set([374, 410, 426, 432, 440, 452, 453, 454, 455, 456, 457]);
 const HISTORY_CATEGORIES = new Set([375, 376, 377, 433, 460, 461, 571, 572, 573, 574, 575, 587, 602, 604]);
-const GLOSSARY_CATEGORIES = new Set([615, 616, 617, 618, 619, 620]);
+const GLOSSARY_CATEGORIES = new Set([615, 616, 617, 618, 619, 620, 621, 622, 623]);
 
 const INDONESIA_RELEVANT_CATEGORIES = new Set([
   49, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135,
@@ -372,7 +372,7 @@ function shouldIncludeSafetySection(
 
   // Concepts / medical / chemical / disaster terms: only when real physical/biological/chemical safety risks exist
   if (entitySubtype === 'glossary-term') {
-    return /(bencana|tsunami|erupsi|toksin|racun|patogen|radiasi pengion|hipotermia|heatstroke)/.test(
+    return /(bencana|tsunami|erupsi|toksin|racun|patogen|radiasi pengion|hipotermia|heatstroke|henti jantung|sianosis|hipovolemia|syok|anafilaksis|asfiksia|bronkospasme|edema paru|pneumotoraks|hemotoraks|tamponade jantung|peritonitis|fraktur terbuka|sindrom kompartemen|torniket|koagulopati|hiponatremia|hipoglikemia|neurotoksin|hemotoksin|sitotoksin|botulisme|awan panas|lahar|likuefaksi|arus balik|korsleting|pirolisis)/.test(
       item.title.toLowerCase()
     );
   }
@@ -417,6 +417,12 @@ function shouldIncludeIndonesiaTips(
     if (INDONESIA_RELEVANT_CATEGORIES.has(item.categoryId)) return true;
     return /\b(indonesia|nusantara|tropis|asia tenggara|indo-malaya|papua|sulawesi|kalimantan|sumatra|jawa|bali|maluku|wallacea|pantropis)\b/.test(
       text
+    );
+  }
+
+  if (entitySubtype === 'glossary-term') {
+    return /\b(indonesia|nusantara|wallace|weber|paparan sunda|paparan sahul|tanah gambut|monsun|awan panas|lahar|gempa|tsunami|el nino|la nina|bnpb|bmkg|kemenkes|basarnas|pmi)\b/.test(
+      `${item.title.toLowerCase()} ${item.summary.toLowerCase().slice(0, 180)}`
     );
   }
 
