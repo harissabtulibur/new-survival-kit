@@ -124,7 +124,7 @@ export const CATEGORY_OVERLAPS: CategoryOverlapGroup[] = (() => {
   return overlaps;
 })();
 
-const CATEGORY_ALIASES = new Map<number, string[]>([
+export const CATEGORY_ALIASES = new Map<number, string[]>([
   [1, ['Sumber Air', 'Panen Hujan', 'Hidrologi Dasar']],
   [2, ['Filtrasi Air', 'Disinfeksi Air', 'SODIS', 'Bio-pasir']],
   [11, ['Mikologi', 'Fungi Pangan', 'Jamur Beracun', 'Jamur Makroskopis']],
@@ -830,7 +830,8 @@ export function buildNormalizedCategories(
   generatedArticles: Map<string, ArticleSectionContent>,
   auditRecords: Map<string, ArticleAuditRecord>,
   customCategories: CustomCategoryRecord[] = [],
-  customCatalog: ArticleCatalogItem[] = []
+  customCatalog: ArticleCatalogItem[] = [],
+  persistedIds?: Set<string>
 ): NormalizedCategory[] {
   const customByCat = new Map<number, ArticleCatalogItem[]>();
   for (const ci of customCatalog) {
@@ -853,6 +854,7 @@ export function buildNormalizedCategories(
     for (const item of items) {
       const audit = auditRecords.get(item.id);
       const art = generatedArticles.get(item.id);
+      const isPersisted = Boolean(art || persistedIds?.has(item.id));
       const status =
         audit?.status ??
         art?.verificationStatus ??
@@ -870,7 +872,7 @@ export function buildNormalizedCategories(
         needsSourceCount++;
       } else if (status === 'DUPLICATE') {
         duplicateCount++;
-      } else if (status === 'INCOMPLETE' || !art) {
+      } else if (status === 'INCOMPLETE' || !isPersisted) {
         incompleteCount++;
       }
     }
@@ -909,6 +911,7 @@ export function buildNormalizedCategories(
     for (const item of items) {
       const audit = auditRecords.get(item.id);
       const art = generatedArticles.get(item.id);
+      const isPersisted = Boolean(art || persistedIds?.has(item.id));
       const status = audit?.status ?? art?.verificationStatus ?? 'NOT_CHECKED';
       if (status === 'VERIFIED') verifiedCount++;
       else if (status === 'NEEDS_CORRECTION' || status === 'IMAGE_MISMATCH' || status === 'BROKEN_LINK') {
@@ -917,7 +920,7 @@ export function buildNormalizedCategories(
         needsSourceCount++;
       } else if (status === 'DUPLICATE') {
         duplicateCount++;
-      } else if (!art || status === 'INCOMPLETE') {
+      } else if (!isPersisted || status === 'INCOMPLETE') {
         incompleteCount++;
       }
     }

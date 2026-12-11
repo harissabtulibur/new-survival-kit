@@ -41,13 +41,16 @@ import {
   slugifyText,
 } from '../services/catalogRegistry';
 import {
+  downloadBlob,
   exportBackupJson,
   exportFullDatabaseBundleJson,
   exportStandaloneOfflineZip,
 } from '../services/exporter';
+import { generateFullCategoryInventoryReport } from '../services/classificationAudit';
 import {
   buildFullBackupBundle,
   calculateStorageReport,
+  getAllGeneratedArticles,
   validateDatabaseBackupBundle,
 } from '../services/storage';
 import { runAutomatedVerificationSuite } from '../services/testRunner';
@@ -67,6 +70,8 @@ import {
 
 interface ManagementConsoleProps {
   generatedArticles: Map<string, ArticleSectionContent>;
+  persistedArticleIds?: Set<string>;
+  persistedArticleBytes?: number;
   auditRecords: Map<string, ArticleAuditRecord>;
   revisions: ArticleRevision[];
   auditLogs: AuditLogEntry[];
@@ -111,6 +116,8 @@ function formatBytes(bytes: number): string {
 
 export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
   generatedArticles,
+  persistedArticleIds,
+  persistedArticleBytes,
   auditRecords,
   revisions,
   auditLogs,
@@ -174,10 +181,55 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
   const [testResults, setTestResults] = useState<VerificationTestResult[] | null>(null);
   const [isRunningTests, setIsRunningTests] = useState(false);
 
+  // Full Category & Knowledge Classification Inventory Report state
+  const [invSearch, setInvSearch] = useState('');
+  const [invGroupFilter, setInvGroupFilter] = useState<'ALL' | 'CAT_1_30' | 'AFTER_30' | 'HAS_EXCEPTIONS' | 'MIXED_TYPES'>('ALL');
+  const [invPage, setInvPage] = useState(1);
+  const [showCat1To30Exceptions, setShowCat1To30Exceptions] = useState(false);
+  const [batchMapPage, setBatchMapPage] = useState(1);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const combinedCatalog = getCombinedCatalog();
   const combinedCategories = getCombinedCategories();
+
+  const inventoryReport = useMemo(
+    () => generateFullCategoryInventoryReport(combinedCategories, combinedCatalog),
+    [combinedCategories, combinedCatalog]
+  );
+
+  const deferredInvSearch = useDeferredValue(invSearch);
+  const filteredInventoryRows = useMemo(() => {
+    const q = deferredInvSearch.trim().toLowerCase();
+    return inventoryReport.categories.filter((row) => {
+      if (invGroupFilter === 'CAT_1_30' && !row.isCat1To30HowToGroup) return false;
+      if (invGroupFilter === 'AFTER_30' && row.isCat1To30HowToGroup) return false;
+      if (invGroupFilter === 'HAS_EXCEPTIONS' && row.cat1To30WhatIfExceptionIds.length === 0) return false;
+      if (invGroupFilter === 'MIXED_TYPES' && row.presentTypes.length <= 1) return false;
+      if (!q) return true;
+      return (
+        String(row.categoryId).includes(q) ||
+        row.categoryName.toLowerCase().includes(q) ||
+        row.group.toLowerCase().includes(q)
+      );
+    });
+  }, [inventoryReport, invGroupFilter, deferredInvSearch]);
+
+  const INV_PAGE_SIZE = 40;
+  const invTotalPages = Math.max(1, Math.ceil(filteredInventoryRows.length / INV_PAGE_SIZE));
+  const safeInvPage = Math.min(invPage, invTotalPages);
+  const pagedInventoryRows = filteredInventoryRows.slice(
+    (safeInvPage - 1) * INV_PAGE_SIZE,
+    safeInvPage * INV_PAGE_SIZE
+  );
+
+  const BATCH_MAP_PAGE_SIZE = 120;
+  const batchMapTotalPages = Math.max(1, Math.ceil(combinedCategories.length / BATCH_MAP_PAGE_SIZE));
+  const safeBatchMapPage = Math.min(batchMapPage, batchMapTotalPages);
+  const pagedBatchCategories = combinedCategories.slice(
+    (safeBatchMapPage - 1) * BATCH_MAP_PAGE_SIZE,
+    safeBatchMapPage * BATCH_MAP_PAGE_SIZE
+  );
 
   const categoryConflict = useMemo(
     () => (catName.trim().length >= 3 ? findSimilarCategory(catName, customCategories) : null),
@@ -191,25 +243,51 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
         storedImages,
         customCatalog,
         revisions,
-        auditRecords.size
+        auditRecords.size,
+        persistedArticleIds?.size,
+        persistedArticleBytes
       ),
-    [generatedArticles, storedImages, customCatalog, revisions, auditRecords.size]
+    [
+      generatedArticles,
+      storedImages,
+      customCatalog,
+      revisions,
+      auditRecords.size,
+      persistedArticleIds,
+      persistedArticleBytes,
+    ]
   );
 
   const auditSummary = useMemo(
-    () => computeProjectAuditSummary(generatedArticles, auditRecords, revisions.length),
-    [generatedArticles, auditRecords, revisions.length]
+    () =>
+      computeProjectAuditSummary(
+        generatedArticles,
+        auditRecords,
+        revisions.length,
+        persistedArticleIds
+      ),
+    [generatedArticles, auditRecords, revisions.length, persistedArticleIds]
   );
 
   const deferredQcSearch = useDeferredValue(qcSearch);
   const qcItems = useMemo(
-    () => buildAuditQueueItems(generatedArticles, auditRecords, qcFilter, deferredQcSearch, 60),
-    [generatedArticles, auditRecords, qcFilter, deferredQcSearch]
+    () =>
+      buildAuditQueueItems(
+        generatedArticles,
+        auditRecords,
+        qcFilter,
+        deferredQcSearch,
+        60,
+        persistedArticleIds
+      ),
+    [generatedArticles, auditRecords, qcFilter, deferredQcSearch, persistedArticleIds]
   );
 
   const duplicateGroups = useMemo(() => getCatalogDuplicateGroups().groups, []);
 
-  const completedCount = generatedArticles.size;
+  const completedCount = persistedArticleIds
+    ? Math.max(persistedArticleIds.size, generatedArticles.size)
+    : generatedArticles.size;
   const remainingCount = Math.max(0, combinedCatalog.length - completedCount);
   const pctComplete =
     combinedCatalog.length > 0 ? Math.round((completedCount / combinedCatalog.length) * 100) : 0;
@@ -217,19 +295,28 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
     const items =
       CATEGORY_STATS.get(cat.id)?.items ??
       combinedCatalog.filter((it) => it.categoryId === cat.id);
-    return items.some((it) => !generatedArticles.has(it.id));
+    return items.some((it) => !generatedArticles.has(it.id) && !persistedArticleIds?.has(it.id));
   }).length;
 
-  const handleValidateAll = () => {
+  const resolveFullArticlesMap = async (): Promise<Map<string, ArticleSectionContent>> => {
+    if (!persistedArticleIds || persistedArticleIds.size <= generatedArticles.size) {
+      return generatedArticles;
+    }
+    const dbAll = await getAllGeneratedArticles();
+    return dbAll.size >= generatedArticles.size ? dbAll : generatedArticles;
+  };
+
+  const handleValidateAll = async () => {
+    const sourceMap = await resolveFullArticlesMap();
     let passed = 0;
     const failedIds: string[] = [];
-    for (const art of generatedArticles.values()) {
+    for (const art of sourceMap.values()) {
       const res = validateArticleContent(art);
       if (res.isValid) passed++;
       else failedIds.push(art.id);
     }
     setValidationSummary({
-      checked: generatedArticles.size,
+      checked: sourceMap.size,
       passed,
       failedIds,
     });
@@ -318,8 +405,9 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
   const handleExportZip = async () => {
     setZipProgress({ pct: 0, msg: 'Memulai pengemasan offline...' });
     try {
+      const fullMap = await resolveFullArticlesMap();
       await exportStandaloneOfflineZip(
-        generatedArticles,
+        fullMap,
         checkpoint,
         (pct, msg) => setZipProgress({ pct, msg })
       );
@@ -328,9 +416,10 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
     }
   };
 
-  const handleExportFullBundle = () => {
+  const handleExportFullBundle = async () => {
+    const fullMap = await resolveFullArticlesMap();
     const bundle = buildFullBackupBundle({
-      articles: generatedArticles,
+      articles: fullMap,
       checkpoint,
       customCatalog,
       customCategories,
@@ -339,6 +428,46 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
       storedImages,
     });
     exportFullDatabaseBundleJson(bundle);
+  };
+
+  const handleExportCheckpoint = async () => {
+    const fullMap = await resolveFullArticlesMap();
+    exportBackupJson(fullMap, checkpoint);
+  };
+
+  const handleExportInventoryJson = () => {
+    downloadBlob(
+      new Blob([JSON.stringify(inventoryReport, null, 2)], { type: 'application/json' }),
+      `osi-inventaris-${inventoryReport.totalCategories}-kategori-${inventoryReport.totalArticles}-artikel.json`
+    );
+  };
+
+  const handleExportInventoryCsv = () => {
+    const header =
+      'Nomor_Kategori,Nama_Kategori,Kelompok,Status_K1_30,Jumlah_Artikel,Tipe_Artikel,HOW_TO,WHAT_IF,WHAT_IS,WHO_IS,Pengecualian_WHAT_IF_K1_30,Perlu_Diperbaiki,Perlu_Klasifikasi_Ulang\n';
+    const body = inventoryReport.categories
+      .map((r) =>
+        [
+          r.categoryId,
+          `"${r.categoryName.replace(/"/g, '""')}"`,
+          `"${r.group.replace(/"/g, '""')}"`,
+          r.isCat1To30HowToGroup ? 'HOW_TO_GROUP_1_30' : 'SETELAH_30',
+          r.articleCount,
+          `"${r.presentTypes.join('; ')}"`,
+          r.countsByType.HOW_TO,
+          r.countsByType.WHAT_IF,
+          r.countsByType.WHAT_IS,
+          r.countsByType.WHO_IS,
+          r.cat1To30WhatIfExceptionIds.length,
+          r.needsImprovementCount,
+          r.needsReclassificationCount,
+        ].join(',')
+      )
+      .join('\n');
+    downloadBlob(
+      new Blob(['\uFEFF' + header + body], { type: 'text/csv;charset=utf-8;' }),
+      `osi-inventaris-${inventoryReport.totalCategories}-kategori.csv`
+    );
   };
 
   const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -726,6 +855,222 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
             </table>
           </div>
         </div>
+      </section>
+
+      {/* Complete Category & Knowledge Classification Inventory Report */}
+      <section className="rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-950 p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-serif font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+              <FolderTree className="w-5 h-5 text-emerald-800 dark:text-emerald-400" />
+              Inventarisasi {inventoryReport.totalCategories} Kategori &amp; Klasifikasi {inventoryReport.totalArticles.toLocaleString('id-ID')} Artikel
+            </h2>
+            <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+              Kategori 1–30 ({inventoryReport.cat1To30Count} kategori) dipertahankan sebagai kelompok HOW TO; {inventoryReport.afterCat30Count} kategori setelah nomor 30 diaudit penuh berdasarkan isi (HOW TO, WHAT IF, WHAT IS, WHO IS).
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCat1To30Exceptions((v) => !v)}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200"
+            >
+              Pengecualian WHAT IF K1–30 ({inventoryReport.cat1To30WhatIfExceptions.length})
+            </button>
+            <button
+              type="button"
+              onClick={handleExportInventoryCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-900"
+            >
+              <Download className="w-3.5 h-3.5" />
+              CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleExportInventoryJson}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-900"
+            >
+              <Download className="w-3.5 h-3.5" />
+              JSON
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+          <div className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/50">
+            <div className="text-stone-500 dark:text-stone-400">HOW TO</div>
+            <div className="text-lg font-mono font-semibold mt-0.5 tabular-nums text-stone-900 dark:text-stone-100">
+              {inventoryReport.countsByType.HOW_TO.toLocaleString('id-ID')}
+            </div>
+          </div>
+          <div className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/50">
+            <div className="text-stone-500 dark:text-stone-400">WHAT IF</div>
+            <div className="text-lg font-mono font-semibold mt-0.5 tabular-nums text-stone-900 dark:text-stone-100">
+              {inventoryReport.countsByType.WHAT_IF.toLocaleString('id-ID')}
+            </div>
+          </div>
+          <div className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/50">
+            <div className="text-stone-500 dark:text-stone-400">WHAT IS</div>
+            <div className="text-lg font-mono font-semibold mt-0.5 tabular-nums text-stone-900 dark:text-stone-100">
+              {inventoryReport.countsByType.WHAT_IS.toLocaleString('id-ID')}
+            </div>
+          </div>
+          <div className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/50">
+            <div className="text-stone-500 dark:text-stone-400">WHO IS</div>
+            <div className="text-lg font-mono font-semibold mt-0.5 tabular-nums text-stone-900 dark:text-stone-100">
+              {inventoryReport.countsByType.WHO_IS.toLocaleString('id-ID')}
+            </div>
+          </div>
+          <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/30">
+            <div className="text-amber-800 dark:text-amber-300">Perlu Diperbaiki</div>
+            <div className="text-lg font-mono font-semibold mt-0.5 tabular-nums text-amber-900 dark:text-amber-200">
+              {inventoryReport.totalNeedsImprovement.toLocaleString('id-ID')}
+            </div>
+          </div>
+          <div className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/50">
+            <div className="text-stone-500 dark:text-stone-400">Perlu Klasifikasi Ulang</div>
+            <div className="text-lg font-mono font-semibold mt-0.5 tabular-nums text-stone-900 dark:text-stone-100">
+              {inventoryReport.totalNeedsReclassification.toLocaleString('id-ID')}
+            </div>
+          </div>
+        </div>
+
+        {showCat1To30Exceptions && (
+          <div className="p-4 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/30 space-y-2 max-h-64 overflow-y-auto text-xs">
+            <div className="font-semibold text-amber-950 dark:text-amber-200">
+              Daftar Pengecualian WHAT IF dalam Kelompok Kategori 1–30 HOW TO ({inventoryReport.cat1To30WhatIfExceptions.length} Artikel — Kategori Induk Dipertahankan)
+            </div>
+            {inventoryReport.cat1To30WhatIfExceptions.map((ex) => (
+              <div
+                key={ex.articleId}
+                className="pt-2 border-t border-amber-200/80 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="min-w-0 flex-1">
+                  <span className="font-mono font-semibold">#{ex.articleId}</span> ·{' '}
+                  <strong>{ex.title}</strong>{' '}
+                  <span className="text-stone-600 dark:text-stone-400">
+                    (Kat {ex.categoryId}: {ex.categoryName})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenArticle(ex.articleId, true)}
+                  className="px-2.5 py-1 rounded border border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 shrink-0"
+                >
+                  Tinjau
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-stone-200 dark:border-stone-800 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2" />
+              <input
+                type="text"
+                value={invSearch}
+                onChange={(e) => {
+                  setInvSearch(e.target.value);
+                  setInvPage(1);
+                }}
+                placeholder="Cari nomor atau nama kategori..."
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900"
+              />
+            </div>
+            <select
+              value={invGroupFilter}
+              onChange={(e) => {
+                setInvGroupFilter(e.target.value as typeof invGroupFilter);
+                setInvPage(1);
+              }}
+              aria-label="Filter kelompok inventaris kategori"
+              className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900"
+            >
+              <option value="ALL">Semua {inventoryReport.totalCategories} Kategori</option>
+              <option value="CAT_1_30">Kategori 1–30 (Kelompok HOW TO)</option>
+              <option value="AFTER_30">Kategori Setelah #30 ({inventoryReport.afterCat30Count})</option>
+              <option value="HAS_EXCEPTIONS">Ada Pengecualian WHAT IF K1–30</option>
+              <option value="MIXED_TYPES">Kategori Campuran (&gt;1 Tipe Artikel)</option>
+            </select>
+          </div>
+          <span className="font-mono text-stone-500 tabular-nums">
+            Menampilkan {pagedInventoryRows.length} dari {filteredInventoryRows.length} kategori (Hal {safeInvPage}/{invTotalPages})
+          </span>
+        </div>
+
+        <div className="overflow-x-auto rounded-lg border border-stone-200 dark:border-stone-800">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="bg-stone-50 dark:bg-stone-900 text-stone-500 dark:text-stone-400 font-mono">
+                <th className="p-2.5">No</th>
+                <th className="p-2.5">Nama Kategori &amp; Kelompok</th>
+                <th className="p-2.5 text-right">Artikel</th>
+                <th className="p-2.5">Tipe</th>
+                <th className="p-2.5 text-right">HOW TO</th>
+                <th className="p-2.5 text-right">WHAT IF</th>
+                <th className="p-2.5 text-right">WHAT IS</th>
+                <th className="p-2.5 text-right">WHO IS</th>
+                <th className="p-2.5 text-right">Perbaikan</th>
+                <th className="p-2.5 text-right">Klasifikasi Ulang</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-200/70 dark:divide-stone-800/70">
+              {pagedInventoryRows.map((row) => (
+                <tr key={row.categoryId} className="hover:bg-stone-50/70 dark:hover:bg-stone-900/40">
+                  <td className="p-2.5 font-mono tabular-nums text-stone-500">
+                    #{row.categoryId}
+                  </td>
+                  <td className="p-2.5">
+                    <div className="font-semibold text-stone-900 dark:text-stone-100">
+                      {row.categoryName}
+                    </div>
+                    <div className="text-[11px] text-stone-500">
+                      {row.group}
+                      {row.isCat1To30HowToGroup ? ' · Kelompok HOW TO (1–30)' : ''}
+                      {row.cat1To30WhatIfExceptionIds.length > 0
+                        ? ` · Pengecualian WHAT IF: #${row.cat1To30WhatIfExceptionIds.join(', #')}`
+                        : ''}
+                    </div>
+                  </td>
+                  <td className="p-2.5 text-right font-mono tabular-nums">{row.articleCount}</td>
+                  <td className="p-2.5 font-mono text-[11px]">{row.presentTypes.join(', ')}</td>
+                  <td className="p-2.5 text-right font-mono tabular-nums">{row.countsByType.HOW_TO}</td>
+                  <td className="p-2.5 text-right font-mono tabular-nums">{row.countsByType.WHAT_IF}</td>
+                  <td className="p-2.5 text-right font-mono tabular-nums">{row.countsByType.WHAT_IS}</td>
+                  <td className="p-2.5 text-right font-mono tabular-nums">{row.countsByType.WHO_IS}</td>
+                  <td className="p-2.5 text-right font-mono tabular-nums">{row.needsImprovementCount}</td>
+                  <td className="p-2.5 text-right font-mono tabular-nums">{row.needsReclassificationCount}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {invTotalPages > 1 && (
+          <div className="flex items-center justify-between text-xs pt-1">
+            <button
+              type="button"
+              disabled={safeInvPage <= 1}
+              onClick={() => setInvPage((p) => Math.max(1, p - 1))}
+              className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 disabled:opacity-40"
+            >
+              Sebelumnya
+            </button>
+            <span className="font-mono text-stone-500 tabular-nums">
+              Halaman {safeInvPage} dari {invTotalPages}
+            </span>
+            <button
+              type="button"
+              disabled={safeInvPage >= invTotalPages}
+              onClick={() => setInvPage((p) => Math.min(invTotalPages, p + 1))}
+              className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 disabled:opacity-40"
+            >
+              Berikutnya
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Audit Activity Logs */}
@@ -1153,7 +1498,7 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
           <button
             type="button"
             disabled={isBatchRunning}
-            onClick={handleValidateAll}
+            onClick={() => void handleValidateAll()}
             className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-900 disabled:opacity-45 whitespace-nowrap"
           >
             <ShieldCheck className="w-4 h-4" />
@@ -1171,19 +1516,41 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
           </div>
         )}
 
-        <div className="pt-4 border-t border-stone-200 dark:border-stone-800">
-          <h3 className="text-xs font-mono uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-3">
-            Peta Status {combinedCategories.length} Batch / Kategori
-          </h3>
+        <div className="pt-4 border-t border-stone-200 dark:border-stone-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-mono uppercase tracking-wider text-stone-500 dark:text-stone-400">
+              Peta Status {combinedCategories.length} Batch / Kategori (Hal {safeBatchMapPage}/{batchMapTotalPages})
+            </h3>
+            {batchMapTotalPages > 1 && (
+              <div className="flex items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  disabled={safeBatchMapPage <= 1}
+                  onClick={() => setBatchMapPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700 disabled:opacity-40"
+                >
+                  &larr;
+                </button>
+                <button
+                  type="button"
+                  disabled={safeBatchMapPage >= batchMapTotalPages}
+                  onClick={() => setBatchMapPage((p) => Math.min(batchMapTotalPages, p + 1))}
+                  className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700 disabled:opacity-40"
+                >
+                  &rarr;
+                </button>
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2 max-h-72 overflow-y-auto">
-            {combinedCategories.map((cat) => {
+            {pagedBatchCategories.map((cat) => {
               const catItems =
                 CATEGORY_STATS.get(cat.id)?.items ??
                 combinedCatalog.filter((it) => it.categoryId === cat.id);
               const totalInBatch = catItems.length || 1;
               let doneInBatch = 0;
               for (const item of catItems) {
-                if (generatedArticles.has(item.id)) doneInBatch++;
+                if (generatedArticles.has(item.id) || persistedArticleIds?.has(item.id)) doneInBatch++;
               }
               const isComplete = catItems.length > 0 && doneInBatch >= totalInBatch;
               return (
@@ -1294,24 +1661,24 @@ export const ManagementConsole: React.FC<ManagementConsoleProps> = ({
                 : `Unduh Paket HTML Offline Lengkap (.zip · ${completedCount} Artikel)`}
             </button>
 
-            <button
-              type="button"
-              onClick={handleExportFullBundle}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-emerald-900 dark:bg-emerald-600 text-white hover:bg-emerald-800"
-            >
-              <Download className="w-4 h-4" />
-              Ekspor Bundel Lengkap DB + Kategori + Revisi + Gambar (.json)
-            </button>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => exportBackupJson(generatedArticles, checkpoint)}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-900"
+                onClick={() => void handleExportFullBundle()}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-emerald-900 dark:bg-emerald-600 text-white hover:bg-emerald-800"
               >
                 <Download className="w-4 h-4" />
-                Ekspor Checkpoint Ringkas
+                Ekspor Bundel Lengkap DB + Kategori + Revisi + Gambar (.json)
               </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handleExportCheckpoint()}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-900"
+                >
+                  <Download className="w-4 h-4" />
+                  Ekspor Checkpoint Ringkas
+                </button>
 
               <button
                 type="button"

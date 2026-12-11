@@ -1,6 +1,20 @@
 export type DifficultyLevel = 'Pemula' | 'Menengah' | 'Mahir';
 export type RiskLevel = 'Rendah' | 'Sedang' | 'Tinggi';
 export type PhotoOrigin = 'Gambar Asli' | 'Generate AI';
+export type KnowledgeArticleType = 'HOW_TO' | 'WHAT_IF' | 'WHAT_IS' | 'WHO_IS';
+export type ArticleEntitySubtype =
+  | 'how-to'
+  | 'what-if'
+  | 'country'
+  | 'capital'
+  | 'location'
+  | 'flora'
+  | 'fauna'
+  | 'fungi'
+  | 'person'
+  | 'history-event'
+  | 'glossary-term'
+  | 'concept';
 
 export type VerificationStatus =
   | 'NOT_CHECKED'
@@ -150,6 +164,9 @@ export interface ArticleCatalogItem {
   isUserCreated?: boolean;
   domainFacts?: { label: string; value: string }[];
   conceptDefinition?: string;
+  articleType?: KnowledgeArticleType;
+  entitySubtype?: ArticleEntitySubtype;
+  whatIfExceptionFlag?: boolean;
 }
 
 export interface ArticleSectionContent {
@@ -222,6 +239,13 @@ export interface ArticleSectionContent {
   generationMode: 'preloaded' | 'offline-engine' | 'ai-assisted' | 'manual-edit';
   validated: boolean;
   validationIssues: string[];
+  articleType?: KnowledgeArticleType;
+  entitySubtype?: ArticleEntitySubtype;
+  whatIfExceptionFlag?: boolean;
+  whatIfExceptionNote?: string;
+  includeSafetySection?: boolean;
+  includeIndonesiaTips?: boolean;
+  visibleSectionIds?: number[];
 }
 
 export interface ArticleRevision {
@@ -450,4 +474,39 @@ export interface DatabaseBackupBundle {
   auditRecords?: ArticleAuditRecord[];
   storedImages?: StoredImageAsset[];
 }
+
+export interface CategoryInventoryRow {
+  categoryId: number;
+  categoryName: string;
+  group: string;
+  isCat1To30HowToGroup: boolean;
+  articleCount: number;
+  presentTypes: KnowledgeArticleType[];
+  countsByType: Record<KnowledgeArticleType, number>;
+  cat1To30WhatIfExceptionIds: string[];
+  needsImprovementCount: number;
+  needsReclassificationCount: number;
+  sampleImprovementTitles: string[];
+  sampleReclassificationTitles: string[];
+}
+
+export interface FullCategoryInventoryReport {
+  generatedAt: string;
+  totalCategories: number;
+  cat1To30Count: number;
+  afterCat30Count: number;
+  totalArticles: number;
+  countsByType: Record<KnowledgeArticleType, number>;
+  cat1To30WhatIfExceptions: {
+    articleId: string;
+    categoryId: number;
+    categoryName: string;
+    title: string;
+    reason: string;
+  }[];
+  totalNeedsImprovement: number;
+  totalNeedsReclassification: number;
+  categories: CategoryInventoryRow[];
+}
+
 

@@ -25,7 +25,7 @@ import {
   isSvgPlateRelevant,
   isTechnicalDiagramRelevant,
 } from '../data/categories';
-import { compileArticleContent } from '../services/articleEngine';
+import { compileArticleContent, resolveArticleTypeForContent } from '../services/articleEngine';
 import {
   getArticleByIdAny,
   getCategoryByIdAny,
@@ -194,11 +194,22 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   }, [catalogItem.id, catalogItem.localImage, catalogItem.photoImage, catalogItem.svgImage, content?.photo?.imagePath]);
 
   // Compile structured offline content lazily in memory when not cached in IndexedDB
-  // so every one of the 13,665+ articles opens immediately with full 12 sections at zero RAM cost.
+  // so every article opens immediately with dynamic sections at low RAM cost.
   const effectiveContent = useMemo(
     () => content ?? compileArticleContent(catalogItem, 'offline-engine', { skipHtmlBody: true }),
     [content, catalogItem]
   );
+
+  const resolvedTypeMeta = useMemo(
+    () => resolveArticleTypeForContent(effectiveContent, catalogItem),
+    [effectiveContent, catalogItem]
+  );
+  const articleType = resolvedTypeMeta.articleType;
+  const isProceduralArticle = articleType === 'HOW_TO' || articleType === 'WHAT_IF';
+  const showSafetySection =
+    resolvedTypeMeta.includeSafetySection && effectiveContent.risksAndSafety.warnings.length > 0;
+  const showIndonesiaSection =
+    resolvedTypeMeta.includeIndonesiaTips && effectiveContent.indonesiaTips.length > 0;
 
   const combinedCatalog = useMemo(() => getCombinedCatalog(), []);
   const category =
@@ -335,18 +346,38 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
   };
 
   const tocSections = [
-    { id: 'tujuan', label: '01. Tujuan Pembelajaran' },
-    { id: 'peralatan', label: '02. Peralatan & Bahan' },
-    { id: 'dasar', label: '03. Penjelasan Dasar' },
-    { id: 'langkah', label: '04. Langkah Pelaksanaan' },
-    { id: 'alternatif', label: '05. Metode Alternatif' },
-    { id: 'contoh', label: '06. Contoh Nyata' },
-    { id: 'kesalahan', label: '07. Kesalahan Dihindari' },
-    { id: 'keselamatan', label: '08. Risiko & Keselamatan' },
-    { id: 'indonesia', label: '09. Tips Kondisi Indonesia' },
-    ...(showTechnicalDiagram ? [{ id: 'ilustrasi', label: '10. Diagram Konsep Offline' }] : []),
-    ...(settings.showReferences ? [{ id: 'referensi', label: '11. Sumber Referensi' }] : []),
-    ...(settings.showRelatedAndBacklinks ? [{ id: 'terkait', label: '12. Terkait & Backlinks' }] : []),
+    { id: 'tujuan', label: wiki ? '01. Ringkasan & Tujuan' : '01. Tujuan' },
+    ...(isProceduralArticle && effectiveContent.toolsAndMaterials.length > 0
+      ? [{ id: 'peralatan', label: '02. Peralatan & Bahan' }]
+      : []),
+    { id: 'dasar', label: wiki ? '03. Deskripsi & Ekologi' : '03. Penjelasan Dasar' },
+    ...(isProceduralArticle && effectiveContent.executionSteps.length > 0
+      ? [
+          {
+            id: 'langkah',
+            label:
+              articleType === 'WHAT_IF'
+                ? '04. Langkah Penanganan Darurat'
+                : '04. Langkah Pelaksanaan',
+          },
+        ]
+      : []),
+    ...(isProceduralArticle && effectiveContent.alternativeMethods.length > 0
+      ? [{ id: 'alternatif', label: '05. Metode Alternatif' }]
+      : []),
+    ...(isProceduralArticle && effectiveContent.realWorldExamples.length > 0
+      ? [{ id: 'contoh', label: '06. Contoh Nyata' }]
+      : []),
+    ...(effectiveContent.mistakesToAvoid.length > 0
+      ? [{ id: 'kesalahan', label: '07. Kesalahan Dihindari' }]
+      : []),
+    ...(showSafetySection ? [{ id: 'keselamatan', label: '08. Risiko & Keselamatan' }] : []),
+    ...(showIndonesiaSection ? [{ id: 'indonesia', label: '09. Tips Kondisi Indonesia' }] : []),
+    ...(showTechnicalDiagram ? [{ id: 'ilustrasi', label: 'Diagram Konsep Offline' }] : []),
+    ...(settings.showReferences ? [{ id: 'referensi', label: '10. Sumber Referensi' }] : []),
+    ...(settings.showRelatedAndBacklinks
+      ? [{ id: 'terkait', label: '11. Terkait & Backlinks' }]
+      : []),
   ];
 
   // Dynamic styling derived from user Settings
@@ -454,6 +485,10 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             <span>{category.name}</span>
             <span aria-hidden="true">·</span>
             <span>Versi {content?.version ?? 1}</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-emerald-800 dark:text-emerald-400 font-semibold">
+              {articleType.replace('_', ' ')}
+            </span>
             {articleKind && (
               <>
                 <span aria-hidden="true">·</span>
@@ -621,6 +656,8 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                       <img
                         src={photoPath}
                         alt={wiki.commonName}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() => setImgFailed(true)}
                         className={`w-full ${imageHeightClass} md:h-full object-cover`}
@@ -766,6 +803,8 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                       <img
                         src={photoPath}
                         alt={articleDisplayTitle}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() => setImgFailed(true)}
                         className="w-full h-full object-cover"
@@ -861,6 +900,8 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                     <img
                       src={svgPlatePath}
                       alt={`Diagram Skematis ${category.name}`}
+                      loading="lazy"
+                      decoding="async"
                       onError={() => setSvgFailed(true)}
                       className="w-full h-full object-cover"
                     />
@@ -996,7 +1037,16 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
           {effectiveContent && (
             <div className={`space-y-8 text-stone-800 dark:text-stone-200 leading-relaxed ${fontSizeClass}`}>
-              {effectiveContent.risksAndSafety.level !== 'Rendah' && (
+              {effectiveContent.whatIfExceptionFlag && effectiveContent.whatIfExceptionNote && (
+                <section
+                  aria-label="Catatan Tinjauan Klasifikasi Kategori 1-30"
+                  className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/90 dark:bg-stone-900/60 p-4 text-xs text-stone-700 dark:text-stone-300"
+                >
+                  {effectiveContent.whatIfExceptionNote}
+                </section>
+              )}
+
+              {showSafetySection && effectiveContent.risksAndSafety.level !== 'Rendah' && (
                 <section
                   id="peringatan-awal"
                   className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/40 p-5"
@@ -1017,7 +1067,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
 
               <section id="tujuan" className="pt-2 border-t border-stone-200 dark:border-stone-800">
                 <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
-                  {wiki ? '01. Ringkasan Spesies & Tujuan Kajian' : '01. Tujuan Pembelajaran'}
+                  {wiki ? '01. Ringkasan Spesies & Tujuan Kajian' : '01. Tujuan'}
                 </h2>
                 <ul className="list-disc pl-5 space-y-2">
                   {effectiveContent.learningObjectives.map((obj, idx) => (
@@ -1035,16 +1085,18 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 </ul>
               </section>
 
-              <section id="peralatan" className="pt-4 border-t border-stone-200 dark:border-stone-800">
-                <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
-                  {wiki ? '02. Taksonomi, Habitat, dan Data Lapangan' : '02. Daftar Peralatan dan Bahan yang Dibutuhkan'}
-                </h2>
-                <ul className="list-disc pl-5 space-y-2">
-                  {effectiveContent.toolsAndMaterials.map((item, idx) => (
-                    <li key={idx}>{item}</li>
-                  ))}
-                </ul>
-              </section>
+              {isProceduralArticle && effectiveContent.toolsAndMaterials.length > 0 && (
+                <section id="peralatan" className="pt-4 border-t border-stone-200 dark:border-stone-800">
+                  <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
+                    02. Daftar Peralatan dan Bahan yang Dibutuhkan
+                  </h2>
+                  <ul className="list-disc pl-5 space-y-2">
+                    {effectiveContent.toolsAndMaterials.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
 
               <section id="dasar" className="pt-4 border-t border-stone-200 dark:border-stone-800">
                 <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
@@ -1101,132 +1153,148 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                 </section>
               )}
 
-              <section id="langkah" className="pt-4 border-t border-stone-200 dark:border-stone-800">
-                <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-4">
-                  {wiki ? '04. Panduan Identifikasi & Pengamatan Lapangan' : '04. Langkah-Langkah Pelaksanaan'}
-                </h2>
-                <ol className="space-y-4">
-                  {effectiveContent.executionSteps.map((step) => (
-                    <li
-                      key={step.stepNumber}
-                      className="rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/50 p-4"
-                    >
-                      <div className="text-xs font-mono text-emerald-800 dark:text-emerald-400 mb-1 tabular-nums">
-                        Langkah {String(step.stepNumber).padStart(2, '0')}
-                      </div>
-                      <h3 className="text-base font-semibold text-stone-900 dark:text-stone-100 mb-1">
-                        {step.heading}
-                      </h3>
-                      <p className="text-sm sm:text-[15px] text-stone-700 dark:text-stone-300">
+              {isProceduralArticle && effectiveContent.executionSteps.length > 0 && (
+                <section id="langkah" className="pt-4 border-t border-stone-200 dark:border-stone-800">
+                  <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-4">
+                    {articleType === 'WHAT_IF'
+                      ? '04. Langkah Penanganan Darurat'
+                      : '04. Langkah-Langkah Pelaksanaan'}
+                  </h2>
+                  <ol className="space-y-4">
+                    {effectiveContent.executionSteps.map((step) => (
+                      <li
+                        key={step.stepNumber}
+                        className="rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/50 p-4"
+                      >
+                        <div className="text-xs font-mono text-emerald-800 dark:text-emerald-400 mb-1 tabular-nums">
+                          Langkah {String(step.stepNumber).padStart(2, '0')}
+                        </div>
+                        <h3 className="text-base font-semibold text-stone-900 dark:text-stone-100 mb-1">
+                          {step.heading}
+                        </h3>
+                        <p className="text-sm sm:text-[15px] text-stone-700 dark:text-stone-300">
+                          <WikiLinkedText
+                            text={step.detail}
+                            currentArticleId={catalogItem.id}
+                            customLinks={effectiveContent.customLinks}
+                            onSelectArticle={onSelectArticle}
+                            defaultOpenNewTab={defaultNewTab}
+                            maxLinks={3}
+                          />
+                        </p>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
+
+              {isProceduralArticle && effectiveContent.alternativeMethods.length > 0 && (
+                <section id="alternatif" className="pt-4 border-t border-stone-200 dark:border-stone-800">
+                  <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
+                    05. Teknik dan Metode Alternatif
+                  </h2>
+                  <ul className="list-disc pl-5 space-y-2">
+                    {effectiveContent.alternativeMethods.map((m, idx) => (
+                      <li key={idx}>
                         <WikiLinkedText
-                          text={step.detail}
+                          text={m}
                           currentArticleId={catalogItem.id}
                           customLinks={effectiveContent.customLinks}
                           onSelectArticle={onSelectArticle}
                           defaultOpenNewTab={defaultNewTab}
                           maxLinks={3}
                         />
-                      </p>
-                    </li>
-                  ))}
-                </ol>
-              </section>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
 
-              <section id="alternatif" className="pt-4 border-t border-stone-200 dark:border-stone-800">
-                <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
-                  05. Teknik dan Metode Alternatif
-                </h2>
-                <ul className="list-disc pl-5 space-y-2">
-                  {effectiveContent.alternativeMethods.map((m, idx) => (
-                    <li key={idx}>
-                      <WikiLinkedText
-                        text={m}
-                        currentArticleId={catalogItem.id}
-                        customLinks={effectiveContent.customLinks}
-                        onSelectArticle={onSelectArticle}
-                        defaultOpenNewTab={defaultNewTab}
-                        maxLinks={3}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              </section>
-
-              <section id="contoh" className="pt-4 border-t border-stone-200 dark:border-stone-800">
-                <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
-                  06. Contoh Penerapan di Kehidupan Nyata
-                </h2>
-                <ul className="list-disc pl-5 space-y-2">
-                  {effectiveContent.realWorldExamples.map((ex, idx) => (
-                    <li key={idx}>
-                      <WikiLinkedText
-                        text={ex}
-                        currentArticleId={catalogItem.id}
-                        customLinks={effectiveContent.customLinks}
-                        onSelectArticle={onSelectArticle}
-                        defaultOpenNewTab={defaultNewTab}
-                        maxLinks={3}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              </section>
-
-              <section id="kesalahan" className="pt-4 border-t border-stone-200 dark:border-stone-800">
-                <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
-                  07. Kesalahan yang Harus Dihindari
-                </h2>
-                <ul className="list-disc pl-5 space-y-2">
-                  {effectiveContent.mistakesToAvoid.map((m, idx) => (
-                    <li key={idx}>{m}</li>
-                  ))}
-                </ul>
-              </section>
-
-              <section
-                id="keselamatan"
-                className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 p-5"
-              >
-                <div className="flex items-center gap-2 mb-3">
-                  <AlertTriangle className="w-5 h-5 text-rose-700 dark:text-rose-400" />
-                  <h2 className="text-lg font-serif font-semibold text-rose-950 dark:text-rose-200">
-                    08. Risiko dan Tindakan Keselamatan
+              {isProceduralArticle && effectiveContent.realWorldExamples.length > 0 && (
+                <section id="contoh" className="pt-4 border-t border-stone-200 dark:border-stone-800">
+                  <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
+                    06. Contoh Penerapan di Kehidupan Nyata
                   </h2>
-                </div>
-                <ul className="list-disc pl-5 space-y-2 text-sm sm:text-[15px] text-rose-950 dark:text-rose-200 mb-3">
-                  {effectiveContent.risksAndSafety.warnings.map((w, idx) => (
-                    <li key={idx}>{w}</li>
-                  ))}
-                </ul>
-                <p className="text-sm font-medium text-rose-950 dark:text-rose-100 pt-3 border-t border-rose-200 dark:border-rose-900/60">
-                  Tindakan Darurat: {effectiveContent.risksAndSafety.emergencyAction}
-                </p>
-              </section>
+                  <ul className="list-disc pl-5 space-y-2">
+                    {effectiveContent.realWorldExamples.map((ex, idx) => (
+                      <li key={idx}>
+                        <WikiLinkedText
+                          text={ex}
+                          currentArticleId={catalogItem.id}
+                          customLinks={effectiveContent.customLinks}
+                          onSelectArticle={onSelectArticle}
+                          defaultOpenNewTab={defaultNewTab}
+                          maxLinks={3}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
 
-              <section id="indonesia" className="pt-4 border-t border-stone-200 dark:border-stone-800">
-                <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
-                  09. Tips untuk Kondisi Indonesia &amp; Daerah Tropis
-                </h2>
-                <ul className="list-disc pl-5 space-y-2">
-                  {effectiveContent.indonesiaTips.map((tip, idx) => (
-                    <li key={idx}>
-                      <WikiLinkedText
-                        text={tip}
-                        currentArticleId={catalogItem.id}
-                        customLinks={effectiveContent.customLinks}
-                        onSelectArticle={onSelectArticle}
-                        defaultOpenNewTab={defaultNewTab}
-                        maxLinks={3}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              </section>
+              {effectiveContent.mistakesToAvoid.length > 0 && (
+                <section id="kesalahan" className="pt-4 border-t border-stone-200 dark:border-stone-800">
+                  <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
+                    07. Kesalahan yang Harus Dihindari
+                  </h2>
+                  <ul className="list-disc pl-5 space-y-2">
+                    {effectiveContent.mistakesToAvoid.map((m, idx) => (
+                      <li key={idx}>{m}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {showSafetySection && (
+                <section
+                  id="keselamatan"
+                  className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 p-5"
+                >
+                  <div className="flex items-center gap-2 mb-3">
+                    <AlertTriangle className="w-5 h-5 text-rose-700 dark:text-rose-400" />
+                    <h2 className="text-lg font-serif font-semibold text-rose-950 dark:text-rose-200">
+                      08. Risiko dan Tindakan Keselamatan
+                    </h2>
+                  </div>
+                  <ul className="list-disc pl-5 space-y-2 text-sm sm:text-[15px] text-rose-950 dark:text-rose-200 mb-3">
+                    {effectiveContent.risksAndSafety.warnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                  {effectiveContent.risksAndSafety.emergencyAction && (
+                    <p className="text-sm font-medium text-rose-950 dark:text-rose-100 pt-3 border-t border-rose-200 dark:border-rose-900/60">
+                      Tindakan Darurat: {effectiveContent.risksAndSafety.emergencyAction}
+                    </p>
+                  )}
+                </section>
+              )}
+
+              {showIndonesiaSection && (
+                <section id="indonesia" className="pt-4 border-t border-stone-200 dark:border-stone-800">
+                  <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
+                    09. Tips untuk Kondisi Indonesia &amp; Daerah Tropis
+                  </h2>
+                  <ul className="list-disc pl-5 space-y-2">
+                    {effectiveContent.indonesiaTips.map((tip, idx) => (
+                      <li key={idx}>
+                        <WikiLinkedText
+                          text={tip}
+                          currentArticleId={catalogItem.id}
+                          customLinks={effectiveContent.customLinks}
+                          onSelectArticle={onSelectArticle}
+                          defaultOpenNewTab={defaultNewTab}
+                          maxLinks={3}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
 
               {showTechnicalDiagram && (
                 <section id="ilustrasi" className="pt-4 border-t border-stone-200 dark:border-stone-800">
                   <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
-                    10. Diagram Konsep Offline
+                    Diagram Konsep Offline
                   </h2>
                   <TechnicalDiagram
                     type={effectiveContent.illustration.diagramType}
@@ -1238,7 +1306,7 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
               {settings.showReferences && (
                 <section id="referensi" className="pt-4 border-t border-stone-200 dark:border-stone-800">
                   <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-3">
-                    11. Sumber Referensi Terpercaya
+                    10. Sumber Referensi Terpercaya
                   </h2>
                   <ul className="space-y-3 text-sm">
                     {effectiveContent.references.map((ref, idx) => (
@@ -1295,12 +1363,12 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
             </div>
           )}
 
-          {/* 12. Artikel Terkait & Backlinks */}
+          {/* 11. Artikel Terkait & Backlinks */}
           {settings.showRelatedAndBacklinks && (
             <section id="terkait" className="mt-10 pt-6 border-t border-stone-200 dark:border-stone-800 space-y-6">
               <div>
                 <h2 className="text-xl font-serif font-semibold text-stone-900 dark:text-stone-50 mb-4">
-                  12. Artikel Terkait
+                  11. Terkait &amp; Backlinks
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {related.map((rel) => (
@@ -1455,6 +1523,13 @@ export const ArticleReader: React.FC<ArticleReaderProps> = ({
                   <dt className="text-stone-500 dark:text-stone-400">Nomor ID</dt>
                   <dd className="font-mono font-semibold tabular-nums text-stone-900 dark:text-stone-100">
                     {catalogItem.id} / {combinedCatalog.length}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-4 pb-2 border-b border-stone-200/80 dark:border-stone-800">
+                  <dt className="text-stone-500 dark:text-stone-400">Klasifikasi</dt>
+                  <dd className="font-mono text-xs font-semibold text-emerald-800 dark:text-emerald-400">
+                    {articleType}
+                    {effectiveContent.whatIfExceptionFlag ? ' (Pengecualian K1-30)' : ''}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4 pb-2 border-b border-stone-200/80 dark:border-stone-800">

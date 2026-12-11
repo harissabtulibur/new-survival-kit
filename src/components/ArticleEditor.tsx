@@ -18,7 +18,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { CATEGORIES } from '../data/categories';
-import { rebuildArticleHtml } from '../services/articleEngine';
+import { rebuildArticleHtml, resolveArticleTypeForContent } from '../services/articleEngine';
 import {
   getArticleByIdAny,
   getCategoryByIdAny,
@@ -40,6 +40,7 @@ import {
   ArticleTableData,
   DetailedImageType,
   ImageMetadataRecord,
+  KnowledgeArticleType,
   ReferenceSource,
   RiskLevel,
   StoredImageAsset,
@@ -128,8 +129,20 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
 }) => {
   const draftKey = `${DRAFT_KEY_PREFIX}${catalogItem.id}`;
 
+  const initialResolved = useMemo(
+    () => resolveArticleTypeForContent(content, catalogItem),
+    [content, catalogItem]
+  );
+
   const [title, setTitle] = useState(content.title);
   const [categoryId, setCategoryId] = useState(content.categoryId ?? catalogItem.categoryId);
+  const [articleType, setArticleType] = useState<KnowledgeArticleType>(initialResolved.articleType);
+  const [includeSafetySection, setIncludeSafetySection] = useState<boolean>(
+    initialResolved.includeSafetySection
+  );
+  const [includeIndonesiaTips, setIncludeIndonesiaTips] = useState<boolean>(
+    initialResolved.includeIndonesiaTips
+  );
   const [articleKind, setArticleKind] = useState<
     NonNullable<ArticleSectionContent['articleKind']> | ''
   >(content.articleKind ?? catalogItem.articleKind ?? '');
@@ -213,6 +226,20 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
       if (parsed?.articleId === catalogItem.id && typeof parsed.title === 'string') {
         setTitle(parsed.title);
         if (typeof parsed.categoryId === 'number') setCategoryId(parsed.categoryId);
+        if (
+          parsed.articleType === 'HOW_TO' ||
+          parsed.articleType === 'WHAT_IF' ||
+          parsed.articleType === 'WHAT_IS' ||
+          parsed.articleType === 'WHO_IS'
+        ) {
+          setArticleType(parsed.articleType);
+        }
+        if (typeof parsed.includeSafetySection === 'boolean') {
+          setIncludeSafetySection(parsed.includeSafetySection);
+        }
+        if (typeof parsed.includeIndonesiaTips === 'boolean') {
+          setIncludeIndonesiaTips(parsed.includeIndonesiaTips);
+        }
         if (typeof parsed.shortDescription === 'string') setShortDescription(parsed.shortDescription);
         if (typeof parsed.tagsText === 'string') setTagsText(parsed.tagsText);
         if (Array.isArray(parsed.basicExplanation)) setBasicExplanation(parsed.basicExplanation);
@@ -246,6 +273,9 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
             savedAt: new Date().toISOString(),
             title,
             categoryId,
+            articleType,
+            includeSafetySection,
+            includeIndonesiaTips,
             shortDescription,
             tagsText,
             learningObjectives,
@@ -271,6 +301,9 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
     catalogItem.id,
     title,
     categoryId,
+    articleType,
+    includeSafetySection,
+    includeIndonesiaTips,
     shortDescription,
     tagsText,
     learningObjectives,
@@ -510,12 +543,19 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
         };
 
     const nextVersion = (content.version ?? 1) + 1;
+    const isProc = articleType === 'HOW_TO' || articleType === 'WHAT_IF';
+    const effSafety = isProc ? includeSafetySection : includeSafetySection;
+    const effIndo = isProc ? includeIndonesiaTips : includeIndonesiaTips;
     const baseUpdated: ArticleSectionContent = {
       ...content,
       title: title.trim() || content.title,
       categoryId: selectedCat.id,
       categoryName: selectedCat.name,
       categorySlug: selectedCat.slug,
+      articleType,
+      includeSafetySection: effSafety,
+      includeIndonesiaTips: effIndo,
+      visibleSectionIds: undefined,
       articleKind: articleKind || undefined,
       parentArticleId: parentArticleId.trim() || undefined,
       dataYear: dataYear.trim() || undefined,
@@ -744,6 +784,8 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
               <img
                 src={previewArticle.photo.imagePath}
                 alt={previewArticle.title}
+                loading="lazy"
+                decoding="async"
                 className="rounded-xl border border-stone-200 dark:border-stone-800 w-full max-h-72 object-cover"
               />
               <figcaption className="text-xs text-stone-500 mt-1.5">
@@ -918,6 +960,59 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-stone-600 dark:text-stone-400 mb-1">
+                      Klasifikasi Pengetahuan Artikel
+                    </label>
+                    <select
+                      value={articleType}
+                      onChange={(e) => {
+                        const nextType = e.target.value as KnowledgeArticleType;
+                        setArticleType(nextType);
+                        if (nextType === 'HOW_TO' || nextType === 'WHAT_IF') {
+                          setIncludeSafetySection(true);
+                          setIncludeIndonesiaTips(true);
+                        }
+                        markDirty();
+                      }}
+                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100"
+                    >
+                      <option value="HOW_TO">HOW TO (Panduan Bertahap)</option>
+                      <option value="WHAT_IF">WHAT IF (Penanganan Situasi / Darurat)</option>
+                      <option value="WHAT_IS">WHAT IS (Ensiklopedia Objek / Konsep / Wilayah / Spesies)</option>
+                      <option value="WHO_IS">WHO IS (Profil Tokoh / Ilmuwan / Pemimpin)</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col justify-center gap-1.5 text-xs pt-2 sm:pt-4">
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-stone-700 dark:text-stone-300">
+                      <input
+                        type="checkbox"
+                        checked={includeSafetySection}
+                        onChange={(e) => {
+                          setIncludeSafetySection(e.target.checked);
+                          markDirty();
+                        }}
+                        className="rounded border-stone-300 text-emerald-800"
+                      />
+                      <span>Tampilkan Bagian 8 (Risiko &amp; Keselamatan)</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-stone-700 dark:text-stone-300">
+                      <input
+                        type="checkbox"
+                        checked={includeIndonesiaTips}
+                        onChange={(e) => {
+                          setIncludeIndonesiaTips(e.target.checked);
+                          markDirty();
+                        }}
+                        className="rounded border-stone-300 text-emerald-800"
+                      />
+                      <span>Tampilkan Bagian 9 (Tips Kondisi Indonesia)</span>
+                    </label>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-medium text-stone-600 dark:text-stone-400 mb-1">
                     Ringkasan Pembuka
@@ -1021,6 +1116,11 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
                   Tambah Langkah
                 </button>
               </div>
+              {(articleType === 'WHAT_IS' || articleType === 'WHO_IS') && (
+                <p className="text-xs text-stone-500 dark:text-stone-400">
+                  Pada format ensiklopedia {articleType.replace('_', ' ')}, Bagian 2 &amp; Bagian 4–6 otomatis disembunyikan agar fokus pada tujuan, penjelasan mendalam, kesalahan umum, dan referensi.
+                </p>
+              )}
               <div className="space-y-3">
                 {executionSteps.map((step, idx) => (
                   <div
@@ -1305,6 +1405,8 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
                   <img
                     src={photoPath}
                     alt={objectDepicted}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-44 object-cover rounded-lg border border-stone-200 dark:border-stone-800"
                   />
                   <button

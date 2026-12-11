@@ -8,6 +8,7 @@ import { ArticleAuditRecord, ArticleSectionContent } from '../types/survival';
 
 interface Directory1500Props {
   generatedArticles: Map<string, ArticleSectionContent>;
+  persistedArticleIds?: Set<string>;
   auditRecords: Map<string, ArticleAuditRecord>;
   layout?: 'list' | 'grid';
   onSelectArticle: (id: string, openInNewTab?: boolean) => void;
@@ -15,6 +16,7 @@ interface Directory1500Props {
 
 export const Directory1500: React.FC<Directory1500Props> = ({
   generatedArticles,
+  persistedArticleIds,
   auditRecords,
   layout = 'list',
   onSelectArticle,
@@ -139,7 +141,7 @@ export const Directory1500: React.FC<Directory1500Props> = ({
           Menampilkan {visibleRows.length} dari {filtered.length} judul terindeks
         </span>
         <span>
-          Tersimpan offline: {generatedArticles.size} / {catalog.length.toLocaleString('id-ID')} artikel
+          Tersimpan offline: {(persistedArticleIds ? Math.max(persistedArticleIds.size, generatedArticles.size) : generatedArticles.size).toLocaleString('id-ID')} / {catalog.length.toLocaleString('id-ID')} artikel
         </span>
       </div>
 
@@ -147,7 +149,12 @@ export const Directory1500: React.FC<Directory1500Props> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {visibleRows.map((item) => {
             const art = generatedArticles.get(item.id);
-            const effStatus = computeEffectiveArticleStatus(item, art, auditRecords.get(item.id));
+            const effStatus = computeEffectiveArticleStatus(
+              item,
+              art,
+              auditRecords.get(item.id),
+              Boolean(art || persistedArticleIds?.has(item.id))
+            );
             return (
               <button
                 key={item.id}
@@ -178,7 +185,8 @@ export const Directory1500: React.FC<Directory1500Props> = ({
               const effStatus = computeEffectiveArticleStatus(
                 item,
                 art,
-                auditRecords.get(item.id)
+                auditRecords.get(item.id),
+                Boolean(art || persistedArticleIds?.has(item.id))
               );
               return (
                 <button
@@ -234,7 +242,8 @@ export const Directory1500: React.FC<Directory1500Props> = ({
                   const effStatus = computeEffectiveArticleStatus(
                     item,
                     art,
-                    auditRecords.get(item.id)
+                    auditRecords.get(item.id),
+                    Boolean(art || persistedArticleIds?.has(item.id))
                   );
                   return (
                     <tr

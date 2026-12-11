@@ -14,7 +14,12 @@ import {
   VerificationTestResult,
 } from '../types/survival';
 import { compileArticleContent, validateArticleContent } from './articleEngine';
-import { getArticleByIdAny, getCombinedCatalog } from './catalogRegistry';
+import { getArticleByIdAny, getCombinedCatalog, getCombinedCategories } from './catalogRegistry';
+import {
+  buildVisibleSectionIds,
+  classifyArticleKnowledge,
+  generateFullCategoryInventoryReport,
+} from './classificationAudit';
 import {
   buildRelevantImageFilename,
   computeTextSha256,
@@ -248,9 +253,129 @@ export async function runAutomatedVerificationSuite(
       id: 'auto-image-filename-and-light-compile',
       group: 'Gambar',
       name: 'Penamaan Otomatis Foto Artikel & Kompilasi Ringan RAM 4GB',
-      status: validNames && lightCompiled && !lightCompiled.htmlBody ? 'PASS' : 'FAIL',
-      detail: `Nama relevan: "${fn1}" & "${fn2}" · Kompilasi instan tanpa duplikasi htmlBody (${elapsedMs} ms).`,
+      status:
+        validNames && lightCompiled && !lightCompiled.htmlBody && lightCompiled.byteSize > 0
+          ? 'PASS'
+          : 'FAIL',
+      detail: `Nama relevan: "${fn1}" & "${fn2}" · Estimasi ${lightCompiled?.byteSize ?? 0} B tanpa duplikasi htmlBody (${elapsedMs} ms).`,
       durationMs: elapsedMs,
+      ranAt: now(),
+    });
+  }
+
+  // 8c. Complete Category Inventory Audit (Cat 1-30 HOW TO + After 30 Full Dynamic Audit)
+  {
+    const t0 = performance.now();
+    const cats = getCombinedCategories();
+    const catItems = getCombinedCatalog();
+    const report = generateFullCategoryInventoryReport(cats, catItems);
+    const first30Ok =
+      report.cat1To30Count === 30 &&
+      report.categories.slice(0, 30).every((r) => r.categoryId === cats[r.categoryId - 1]?.id && r.isCat1To30HowToGroup);
+    const totalSumMatches =
+      report.countsByType.HOW_TO +
+        report.countsByType.WHAT_IF +
+        report.countsByType.WHAT_IS +
+        report.countsByType.WHO_IS ===
+      report.totalArticles;
+    const elapsedMs = Math.round(performance.now() - t0);
+    results.push({
+      id: 'full-category-inventory-audit',
+      group: 'Kategori',
+      name: 'Inventarisasi Penuh Seluruh Kategori (K1–30 HOW TO & Setelah #30)',
+      status: first30Ok && totalSumMatches && report.afterCat30Count > 0 ? 'PASS' : 'FAIL',
+      detail: `${report.totalCategories} kategori (K1–30: ${report.cat1To30Count}, >30: ${report.afterCat30Count}), ${report.totalArticles.toLocaleString('id-ID')} artikel · HOW_TO=${report.countsByType.HOW_TO}, WHAT_IF=${report.countsByType.WHAT_IF}, WHAT_IS=${report.countsByType.WHAT_IS}, WHO_IS=${report.countsByType.WHO_IS}, pengecualian K1–30=${report.cat1To30WhatIfExceptions.length} (${elapsedMs} ms).`,
+      durationMs: elapsedMs,
+      ranAt: now(),
+    });
+  }
+
+  // 8d. Flexible Article Format (HOW_TO / WHAT_IF / WHAT_IS / WHO_IS + Optional Sections 8 & 9)
+  {
+    const t0 = performance.now();
+    const catalog = getCombinedCatalog();
+    const catMap = new Map(getCombinedCategories().map((c) => [c.id, c]));
+    const howToSample = getArticleByIdAny('0001') ?? catalog[0];
+    const whatIfSample = catalog.find((it) => classifyArticleKnowledge(it, catMap.get(it.categoryId)).articleType === 'WHAT_IF');
+    const foreignCountrySample = catalog.find((it) => {
+      const cls = classifyArticleKnowledge(it, catMap.get(it.categoryId));
+      return cls.articleType === 'WHAT_IS' && !cls.includeSafetySection && !cls.includeIndonesiaTips;
+    });
+    const whoIsSample = catalog.find((it) => classifyArticleKnowledge(it, catMap.get(it.categoryId)).articleType === 'WHO_IS');
+
+    const cHowTo = howToSample ? compileArticleContent(howToSample, 'offline-engine') : null;
+    const cWhatIf = whatIfSample ? compileArticleContent(whatIfSample, 'offline-engine') : null;
+    const cCountry = foreignCountrySample ? compileArticleContent(foreignCountrySample, 'offline-engine') : null;
+    const cWho = whoIsSample ? compileArticleContent(whoIsSample, 'offline-engine') : null;
+
+    const clsCountry = foreignCountrySample
+      ? classifyArticleKnowledge(foreignCountrySample, catMap.get(foreignCountrySample.categoryId))
+      : null;
+    const visCountry = clsCountry
+      ? buildVisibleSectionIds(
+          clsCountry.articleType,
+          clsCountry.includeSafetySection,
+          clsCountry.includeIndonesiaTips
+        )
+      : [];
+    const countryHidesOptional =
+      Boolean(cCountry) &&
+      !visCountry.includes(2) &&
+      !visCountry.includes(4) &&
+      !visCountry.includes(8) &&
+      !visCountry.includes(9) &&
+      !cCountry!.htmlBody.includes('8. Risiko Keselamatan') &&
+      !cCountry!.htmlBody.includes('9. Tips Kondisi Indonesia');
+
+    const allValid = Boolean(
+      cHowTo && validateArticleContent(cHowTo).isValid &&
+      cWhatIf && validateArticleContent(cWhatIf).isValid &&
+      cCountry && validateArticleContent(cCountry).isValid &&
+      cWho && validateArticleContent(cWho).isValid &&
+      countryHidesOptional
+    );
+    const elapsedMs = Math.round(performance.now() - t0);
+    results.push({
+      id: 'flexible-knowledge-sections',
+      group: 'Artikel',
+      name: 'Format Fleksibel HOW TO / WHAT IF / WHAT IS / WHO IS & Bagian Opsional 8–9',
+      status: allValid ? 'PASS' : 'FAIL',
+      detail: allValid
+        ? `Ke-4 tipe pengetahuan tervalidasi; entri WHAT_IS non-risiko (#${foreignCountrySample?.id}) menyembunyikan S2/S4–6/S8/S9 sesuai relevansi (${elapsedMs} ms).`
+        : 'Validasi format fleksibel gagal pada salah satu tipe sampel.',
+      durationMs: elapsedMs,
+      ranAt: now(),
+    });
+  }
+
+  // 8e. PersistedIds Search & Pagination Offset Consistency
+  {
+    const t0 = performance.now();
+    const fakePersisted = new Set(['0001', '0032']);
+    const p1 = searchArticles({
+      query: '',
+      onlyGenerated: true,
+      persistedIds: fakePersisted,
+      limit: 1,
+      offset: 0,
+    });
+    const p2 = searchArticles({
+      query: '',
+      onlyGenerated: true,
+      persistedIds: fakePersisted,
+      limit: 1,
+      offset: 1,
+    });
+    const ok = p1.length === 1 && p2.length === 1 && p1[0].article.id !== p2[0].article.id;
+    results.push({
+      id: 'search-persisted-offset',
+      group: 'Artikel',
+      name: 'Pencarian Terpaginasi (Offset) dengan Indeks persistedIds Hemat RAM',
+      status: ok ? 'PASS' : 'FAIL',
+      detail: ok
+        ? `Offset paginasi konsisten (#${p1[0].article.id} -> #${p2[0].article.id}).`
+        : 'Paginasi offset atau persistedIds gagal.',
+      durationMs: Math.round(performance.now() - t0),
       ranAt: now(),
     });
   }

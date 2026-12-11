@@ -43,6 +43,7 @@ import { CATEGORIES, isSvgPlateRelevant, LOCAL_IMAGES } from './data/categories'
 import {
   ALL_NORMALIZED_DOMAINS,
   buildNormalizedCategories,
+  CATEGORY_ALIASES,
 } from './data/categoryNormalizer';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { compileArticleContent, rebuildArticleHtml } from './services/articleEngine';
@@ -85,6 +86,7 @@ import {
   getAllCustomCatalog,
   getAllCustomCategories,
   getAllStoredImages,
+  getArticleByIdFromDb,
   getArticleRevisions,
   getAuditLogs,
   initializeLibraryStorage,
@@ -144,6 +146,41 @@ interface PendingConfirmAction {
 
 const SEARCH_HISTORY_KEY = 'osi_search_history_v1';
 const VISIT_HISTORY_KEY = 'osi_visit_history_v1';
+const MAX_SYSTEM_RAM_ARTICLES = 80;
+
+function isPriorityCachedArticle(a: ArticleSectionContent): boolean {
+  return (
+    a.editSource === 'MANUAL_EDIT' ||
+    Boolean(a.isUserCreated) ||
+    Boolean(a.photo?.imagePath?.startsWith('data:'))
+  );
+}
+
+function upsertBoundedArticleCache(
+  prev: Map<string, ArticleSectionContent>,
+  incoming: ArticleSectionContent[]
+): Map<string, ArticleSectionContent> {
+  if (incoming.length === 0) return prev;
+  const next = new Map(prev);
+  for (const art of incoming) {
+    next.delete(art.id);
+    next.set(art.id, art);
+  }
+  let systemCount = 0;
+  for (const art of next.values()) {
+    if (!isPriorityCachedArticle(art)) systemCount++;
+  }
+  if (systemCount > MAX_SYSTEM_RAM_ARTICLES) {
+    for (const [id, art] of next.entries()) {
+      if (systemCount <= MAX_SYSTEM_RAM_ARTICLES) break;
+      if (!isPriorityCachedArticle(art)) {
+        next.delete(id);
+        systemCount--;
+      }
+    }
+  }
+  return next;
+}
 
 const SCOPE_LABELS: Record<SearchScope, string> = {
   all: 'Semua Artikel',
@@ -217,6 +254,8 @@ export default function App() {
   const [generatedArticles, setGeneratedArticles] = useState<Map<string, ArticleSectionContent>>(
     () => new Map()
   );
+  const [persistedArticleIds, setPersistedArticleIds] = useState<Set<string>>(() => new Set());
+  const [persistedArticleBytes, setPersistedArticleBytes] = useState<number>(0);
   const [auditRecords, setAuditRecords] = useState<Map<string, ArticleAuditRecord>>(
     () => new Map()
   );
@@ -273,6 +312,8 @@ export default function App() {
   const selectedArticleId = activeTab.articleId ?? '0001';
 
   const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('Semua');
+  const [categoriesPage, setCategoriesPage] = useState<number>(1);
+  const [catDetailPage, setCatDetailPage] = useState<number>(1);
 
   // Search state
   const [heroQuery, setHeroQuery] = useState('');
@@ -287,6 +328,7 @@ export default function App() {
   const [searchDifficulty, setSearchDifficulty] = useState<DifficultyLevel | 'all'>('all');
   const [searchRisk, setSearchRisk] = useState<RiskLevel | 'all'>('all');
   const [onlyGenerated, setOnlyGenerated] = useState(false);
+  const [searchPage, setSearchPage] = useState<number>(1);
   const [browserTargetArticle, setBrowserTargetArticle] = useState<{
     id: string;
     title: string;
@@ -366,21 +408,33 @@ export default function App() {
       getAllCustomCategories(),
       getAllStoredImages(),
     ])
-      .then(([{ articles, checkpoint: cp }, audits, revs, logs, cCat, cCats, imgs]) => {
-        if (!active) return;
-        syncDynamicRegistry(cCat, cCats);
-        invalidateSearchIndex();
-        invalidateWikiLinkerCache();
-        invalidateDuplicateCache();
-        setGeneratedArticles(articles);
-        setCheckpoint(cp);
-        setAuditRecords(audits);
-        setRevisions(revs);
-        setAuditLogs(logs);
-        setCustomCatalog(cCat);
-        setCustomCategories(cCats);
-        setStoredImages(imgs);
-      })
+      .then(
+        ([
+          { articles, persistedIds, persistedBytes, checkpoint: cp },
+          audits,
+          revs,
+          logs,
+          cCat,
+          cCats,
+          imgs,
+        ]) => {
+          if (!active) return;
+          syncDynamicRegistry(cCat, cCats);
+          invalidateSearchIndex();
+          invalidateWikiLinkerCache();
+          invalidateDuplicateCache();
+          setGeneratedArticles(articles);
+          setPersistedArticleIds(persistedIds);
+          setPersistedArticleBytes(persistedBytes);
+          setCheckpoint(cp);
+          setAuditRecords(audits);
+          setRevisions(revs);
+          setAuditLogs(logs);
+          setCustomCatalog(cCat);
+          setCustomCategories(cCats);
+          setStoredImages(imgs);
+        }
+      )
       .finally(() => {
         if (active) setIsInitializing(false);
       });
@@ -621,6 +675,7 @@ export default function App() {
     (categoryId: number, openInNewTab = false) => {
       const cat = getCategoryByIdAny(categoryId);
       const perform = () => {
+        setCatDetailPage(1);
         setSidebarCollapsed(true);
         setMobileSidebarOpen(false);
         pushTabEntry(
@@ -642,23 +697,34 @@ export default function App() {
     async (id: string) => {
       const item = getArticleByIdAny(id);
       if (!item) return;
-      if (!generatedArticles.has(id)) {
+      let existing = generatedArticles.get(id);
+      if (!existing && persistedArticleIds.has(id)) {
+        existing = await getArticleByIdFromDb(id);
+        if (existing) {
+          setGeneratedArticles((prev) => upsertBoundedArticleCache(prev, [existing!]));
+        }
+      }
+      if (!existing) {
         const compiled = compileArticleContent(item, 'offline-engine');
         await saveSingleArticle(compiled);
-        setGeneratedArticles((prev) => {
-          const next = new Map(prev);
-          next.set(compiled.id, compiled);
+        setPersistedArticleIds((prev) => {
+          if (prev.has(compiled.id)) return prev;
+          const next = new Set(prev);
+          next.add(compiled.id);
           return next;
         });
+        setPersistedArticleBytes((b) => b + compiled.byteSize);
+        setGeneratedArticles((prev) => upsertBoundedArticleCache(prev, [compiled]));
+        existing = compiled;
       }
-      const artTitle = generatedArticles.get(id)?.title ?? item.title;
+      const artTitle = existing?.title ?? item.title;
       pushTabEntry({
         view: 'editor',
         articleId: id,
         title: `Edit #${id} ${artTitle}`,
       });
     },
-    [generatedArticles, pushTabEntry]
+    [generatedArticles, persistedArticleIds, pushTabEntry]
   );
 
   const handleTabBack = useCallback(() => {
@@ -822,16 +888,24 @@ export default function App() {
     async (item: ArticleCatalogItem) => {
       const compiled = compileArticleContent(item, 'offline-engine');
       await saveArticlesBatch([compiled]);
-      setGeneratedArticles((prev) => {
-        const next = new Map(prev);
-        next.set(compiled.id, compiled);
-        const nextCp = buildCheckpointFromArticles(next, checkpoint.failedIds, 'paused', item.batchNumber);
-        setCheckpoint(nextCp);
-        void saveCheckpoint(nextCp);
-        return next;
-      });
+      const nextIds = new Set(persistedArticleIds);
+      const wasNew = !nextIds.has(compiled.id);
+      nextIds.add(compiled.id);
+      setPersistedArticleIds(nextIds);
+      if (wasNew) {
+        setPersistedArticleBytes((b) => b + compiled.byteSize);
+      }
+      setGeneratedArticles((prev) => upsertBoundedArticleCache(prev, [compiled]));
+      const nextCp = buildCheckpointFromArticles(
+        nextIds,
+        checkpoint.failedIds,
+        'paused',
+        item.batchNumber
+      );
+      setCheckpoint(nextCp);
+      void saveCheckpoint(nextCp);
     },
-    [checkpoint.failedIds]
+    [persistedArticleIds, checkpoint.failedIds]
   );
 
   // Batch generation
@@ -839,37 +913,50 @@ export default function App() {
     async (batchNumber: number) => {
       const batchItems = getCombinedCatalog().filter((a) => a.batchNumber === batchNumber);
       const compiledBatch = batchItems.map((item) =>
-        compileArticleContent(item, 'offline-engine')
+        compileArticleContent(item, 'offline-engine', {
+          skipHtmlBody: batchItems.length > 30,
+        })
       );
       await saveArticlesBatch(compiledBatch);
 
-      setGeneratedArticles((prev) => {
-        const next = new Map(prev);
-        for (const art of compiledBatch) {
-          next.set(art.id, art);
+      const nextIds = new Set(persistedArticleIds);
+      let addedBytes = 0;
+      for (const art of compiledBatch) {
+        if (!nextIds.has(art.id)) {
+          nextIds.add(art.id);
+          addedBytes += art.byteSize;
         }
-        const totalCatCount = getCombinedCatalog().length;
-        const nextCp = buildCheckpointFromArticles(
-          next,
-          checkpoint.failedIds,
-          next.size >= totalCatCount ? 'completed' : 'paused',
-          batchNumber
-        );
-        setCheckpoint(nextCp);
-        void saveCheckpoint(nextCp);
-        return next;
-      });
+      }
+      setPersistedArticleIds(nextIds);
+      if (addedBytes > 0) {
+        setPersistedArticleBytes((b) => b + addedBytes);
+      }
+      setGeneratedArticles((prev) =>
+        upsertBoundedArticleCache(prev, compiledBatch.slice(0, MAX_SYSTEM_RAM_ARTICLES))
+      );
+
+      const totalCatCount = getCombinedCatalog().length;
+      const nextCp = buildCheckpointFromArticles(
+        nextIds,
+        checkpoint.failedIds,
+        nextIds.size >= totalCatCount ? 'completed' : 'paused',
+        batchNumber
+      );
+      setCheckpoint(nextCp);
+      void saveCheckpoint(nextCp);
     },
-    [checkpoint.failedIds]
+    [persistedArticleIds, checkpoint.failedIds]
   );
 
   const handleRunNextBatch = useCallback(async () => {
     setIsBatchRunning(true);
     try {
       let targetBatch = 1;
-      for (const cat of CATEGORIES) {
-        const items = CATEGORY_STATS.get(cat.id)?.items ?? [];
-        if (items.some((it) => !generatedArticles.has(it.id))) {
+      for (const cat of getCombinedCategories()) {
+        const items =
+          CATEGORY_STATS.get(cat.id)?.items ??
+          getCombinedCatalog().filter((it) => it.categoryId === cat.id);
+        if (items.some((it) => !persistedArticleIds.has(it.id) && !generatedArticles.has(it.id))) {
           targetBatch = cat.id;
           break;
         }
@@ -878,56 +965,69 @@ export default function App() {
     } finally {
       setIsBatchRunning(false);
     }
-  }, [generatedArticles, handleGenerateBatchNumber]);
+  }, [persistedArticleIds, generatedArticles, handleGenerateBatchNumber]);
 
   const handleRunAllBatches = useCallback(async () => {
     pauseRequestedRef.current = false;
     setIsBatchRunning(true);
 
-    const workingMap = new Map(generatedArticles);
+    const workingIds = new Set(persistedArticleIds);
+    for (const k of generatedArticles.keys()) workingIds.add(k);
+    let workingBytes = persistedArticleBytes;
+
     const allCatalog = getCombinedCatalog();
     const allCats = getCombinedCategories();
+    const byCategory = new Map<number, ArticleCatalogItem[]>();
+    for (const item of allCatalog) {
+      const list = byCategory.get(item.categoryId);
+      if (list) list.push(item);
+      else byCategory.set(item.categoryId, [item]);
+    }
+
     try {
       for (const cat of allCats) {
         const b = cat.id;
         if (pauseRequestedRef.current) break;
 
-        const batchItems = allCatalog.filter(
-          (a) => a.batchNumber === b && !workingMap.has(a.id)
-        );
+        const catItems = byCategory.get(b) ?? [];
+        const batchItems = catItems.filter((a) => !workingIds.has(a.id));
         if (batchItems.length === 0) continue;
 
         const compiledBatch = batchItems.map((item) =>
-          compileArticleContent(item, 'offline-engine')
+          compileArticleContent(item, 'offline-engine', { skipHtmlBody: true })
         );
         await saveArticlesBatch(compiledBatch);
         for (const art of compiledBatch) {
-          workingMap.set(art.id, art);
+          if (!workingIds.has(art.id)) {
+            workingIds.add(art.id);
+            workingBytes += art.byteSize;
+          }
         }
 
         const runningStatus: BatchCheckpoint['status'] =
-          workingMap.size >= allCatalog.length
+          workingIds.size >= allCatalog.length
             ? 'completed'
             : pauseRequestedRef.current
               ? 'paused'
               : 'running';
 
         const nextCp = buildCheckpointFromArticles(
-          workingMap,
+          workingIds,
           checkpoint.failedIds,
           runningStatus,
           b
         );
         await saveCheckpoint(nextCp);
-        setGeneratedArticles(new Map(workingMap));
+        setPersistedArticleIds(new Set(workingIds));
+        setPersistedArticleBytes(workingBytes);
         setCheckpoint(nextCp);
 
-        await new Promise((resolve) => setTimeout(resolve, 25));
+        await new Promise((resolve) => setTimeout(resolve, 0));
       }
 
-      if (pauseRequestedRef.current && workingMap.size < allCatalog.length) {
+      if (pauseRequestedRef.current && workingIds.size < allCatalog.length) {
         const pausedCp = buildCheckpointFromArticles(
-          workingMap,
+          workingIds,
           checkpoint.failedIds,
           'paused',
           checkpoint.lastBatchNumber
@@ -938,7 +1038,13 @@ export default function App() {
     } finally {
       setIsBatchRunning(false);
     }
-  }, [generatedArticles, checkpoint.failedIds, checkpoint.lastBatchNumber]);
+  }, [
+    persistedArticleIds,
+    persistedArticleBytes,
+    generatedArticles,
+    checkpoint.failedIds,
+    checkpoint.lastBatchNumber,
+  ]);
 
   const handlePauseBatch = useCallback(() => {
     pauseRequestedRef.current = true;
@@ -946,8 +1052,15 @@ export default function App() {
 
   const handleResetLibrary = useCallback(async () => {
     await clearAllGeneratedArticles();
-    const { articles, checkpoint: cp } = await initializeLibraryStorage('batch1');
+    const {
+      articles,
+      persistedIds,
+      persistedBytes,
+      checkpoint: cp,
+    } = await initializeLibraryStorage('batch1');
     setGeneratedArticles(articles);
+    setPersistedArticleIds(persistedIds);
+    setPersistedArticleBytes(persistedBytes);
     setCheckpoint(cp);
   }, []);
 
@@ -960,11 +1073,19 @@ export default function App() {
     invalidateWikiLinkerCache();
     invalidateDuplicateCache();
 
-    const map = new Map(bundle.articles.map((a) => [a.id, a]));
+    const restoredIds = new Set(bundle.articles.map((a) => a.id));
+    let restoredBytes = 0;
+    const boundedList: ArticleSectionContent[] = [];
+    for (const a of bundle.articles) {
+      restoredBytes += a.byteSize || (a.htmlBody ? a.htmlBody.length : 6500);
+      if (isPriorityCachedArticle(a) || boundedList.length < MAX_SYSTEM_RAM_ARTICLES) {
+        boundedList.push(a);
+      }
+    }
     const cleanCp = buildCheckpointFromArticles(
-      map,
+      restoredIds,
       bundle.checkpoint.failedIds ?? [],
-      map.size >= getCombinedCatalog().length ? 'completed' : 'paused',
+      restoredIds.size >= getCombinedCatalog().length ? 'completed' : 'paused',
       bundle.checkpoint.lastBatchNumber
     );
     await saveCheckpoint(cleanCp);
@@ -974,7 +1095,9 @@ export default function App() {
       getArticleRevisions(),
       getAllStoredImages(),
     ]);
-    setGeneratedArticles(map);
+    setGeneratedArticles(upsertBoundedArticleCache(new Map(), boundedList));
+    setPersistedArticleIds(restoredIds);
+    setPersistedArticleBytes(restoredBytes);
     setCheckpoint(cleanCp);
     setCustomCatalog(nextCustomCatalog);
     setCustomCategories(nextCustomCats);
@@ -1107,11 +1230,13 @@ export default function App() {
       invalidateDuplicateCache();
 
       setCustomCatalog(nextCustomCatalog);
-      setGeneratedArticles((prev) => {
-        const next = new Map(prev);
-        next.set(finalArticle.id, finalArticle);
+      setPersistedArticleIds((prev) => {
+        const next = new Set(prev);
+        next.add(finalArticle.id);
         return next;
       });
+      setPersistedArticleBytes((b) => b + finalArticle.byteSize);
+      setGeneratedArticles((prev) => upsertBoundedArticleCache(prev, [finalArticle]));
       setRevisions(await getArticleRevisions());
       setAuditLogs((prev) => [logEntry, ...prev].slice(0, 100));
       return nextId;
@@ -1179,11 +1304,13 @@ export default function App() {
         appendAuditLog(logEntry),
       ]);
 
-      setGeneratedArticles((prev) => {
-        const next = new Map(prev);
-        next.set(updated.id, updated);
+      setPersistedArticleIds((prev) => {
+        if (prev.has(updated.id)) return prev;
+        const next = new Set(prev);
+        next.add(updated.id);
         return next;
       });
+      setGeneratedArticles((prev) => upsertBoundedArticleCache(prev, [updated]));
       setAuditRecords((prev) => {
         const next = new Map(prev);
         next.set(updated.id, auditRec);
@@ -1250,11 +1377,7 @@ export default function App() {
       if (existing) {
         const updatedArt = { ...existing, verificationStatus: status };
         await saveSingleArticle(updatedArt);
-        setGeneratedArticles((prev) => {
-          const next = new Map(prev);
-          next.set(articleId, updatedArt);
-          return next;
-        });
+        setGeneratedArticles((prev) => upsertBoundedArticleCache(prev, [updatedArt]));
       }
       setAuditLogs((prev) => [logEntry, ...prev].slice(0, 100));
     },
@@ -1396,25 +1519,37 @@ export default function App() {
     ]
   );
 
-  // Derived data
+  // Sync search category aliases ONLY when custom categories change (never invalidate search index on article click/edit)
+  useEffect(() => {
+    const aliasMap = new Map<number, string[]>();
+    for (const [id, list] of CATEGORY_ALIASES) {
+      aliasMap.set(id, list);
+    }
+    for (const cat of CATEGORIES) {
+      if (cat.isWikiAtlas) {
+        const existing = aliasMap.get(cat.id) ?? [];
+        const auto = ['Wikipedia Spesies', cat.group === 'Flora' ? 'Botani Nusantara' : 'Zoologi Nusantara'];
+        aliasMap.set(cat.id, Array.from(new Set([...existing, ...auto])));
+      }
+    }
+    for (const cc of customCategories) {
+      if (cc.aliases.length > 0) aliasMap.set(cc.id, cc.aliases);
+    }
+    setSearchCategoryAliases(aliasMap);
+  }, [customCategories]);
+
+  // Derived data (lazy category stats computed only when Categories view is active)
   const normalizedCategories = useMemo(
     () =>
       buildNormalizedCategories(
         generatedArticles,
         auditRecords,
         customCategories,
-        customCatalog
+        customCatalog,
+        persistedArticleIds
       ),
-    [generatedArticles, auditRecords, customCategories, customCatalog]
+    [generatedArticles, auditRecords, customCategories, customCatalog, persistedArticleIds]
   );
-
-  useEffect(() => {
-    const aliasMap = new Map<number, string[]>();
-    for (const nc of normalizedCategories) {
-      if (nc.aliases.length > 0) aliasMap.set(nc.id, nc.aliases);
-    }
-    setSearchCategoryAliases(aliasMap);
-  }, [normalizedCategories]);
 
   const combinedCatalog = useMemo(
     () => getCombinedCatalog(),
@@ -1429,8 +1564,14 @@ export default function App() {
   );
 
   const auditSummary = useMemo(
-    () => computeProjectAuditSummary(generatedArticles, auditRecords, revisions.length),
-    [generatedArticles, auditRecords, revisions.length]
+    () =>
+      computeProjectAuditSummary(
+        generatedArticles,
+        auditRecords,
+        revisions.length,
+        persistedArticleIds
+      ),
+    [generatedArticles, auditRecords, revisions.length, persistedArticleIds]
   );
 
   const popularArticles = useMemo(
@@ -1463,9 +1604,17 @@ export default function App() {
       scope: homeScope,
       fuzzyEnabled: settings.fuzzySearchEnabled,
       generatedMap: generatedArticles,
+      persistedIds: persistedArticleIds,
       limit: 8,
     });
-  }, [deferredHeroQuery, heroCatFilter, homeScope, generatedArticles, settings.fuzzySearchEnabled]);
+  }, [
+    deferredHeroQuery,
+    heroCatFilter,
+    homeScope,
+    generatedArticles,
+    persistedArticleIds,
+    settings.fuzzySearchEnabled,
+  ]);
 
   const searchResults = useMemo(
     () =>
@@ -1478,6 +1627,7 @@ export default function App() {
         onlyGenerated,
         fuzzyEnabled: settings.fuzzySearchEnabled,
         generatedMap: generatedArticles,
+        persistedIds: persistedArticleIds,
         limit: settings.searchResultLimit,
       }),
     [
@@ -1489,8 +1639,17 @@ export default function App() {
       onlyGenerated,
       settings.fuzzySearchEnabled,
       generatedArticles,
+      persistedArticleIds,
       settings.searchResultLimit,
     ]
+  );
+
+  const SEARCH_PAGE_SIZE = 30;
+  const searchTotalPages = Math.max(1, Math.ceil(searchResults.length / SEARCH_PAGE_SIZE));
+  const safeSearchPage = Math.min(searchPage, searchTotalPages);
+  const pagedSearchResults = searchResults.slice(
+    (safeSearchPage - 1) * SEARCH_PAGE_SIZE,
+    safeSearchPage * SEARCH_PAGE_SIZE
   );
 
   const activeCategory = useMemo(
@@ -1503,17 +1662,57 @@ export default function App() {
     [combinedCatalog, activeCategory.id]
   );
 
+  const CAT_DETAIL_PAGE_SIZE = 30;
+  const catDetailTotalPages = Math.max(
+    1,
+    Math.ceil(activeCategoryArticles.length / CAT_DETAIL_PAGE_SIZE)
+  );
+  const safeCatDetailPage = Math.min(catDetailPage, catDetailTotalPages);
+  const pagedCategoryArticles = activeCategoryArticles.slice(
+    (safeCatDetailPage - 1) * CAT_DETAIL_PAGE_SIZE,
+    safeCatDetailPage * CAT_DETAIL_PAGE_SIZE
+  );
+
   const filteredNormalizedCategories = useMemo(() => {
     if (selectedGroupFilter === 'Semua') return normalizedCategories;
     return normalizedCategories.filter((c) => c.domain === selectedGroupFilter);
   }, [selectedGroupFilter, normalizedCategories]);
 
+  const CATS_PAGE_SIZE = 60;
+  const categoriesTotalPages = Math.max(
+    1,
+    Math.ceil(filteredNormalizedCategories.length / CATS_PAGE_SIZE)
+  );
+  const safeCategoriesPage = Math.min(categoriesPage, categoriesTotalPages);
+  const pagedNormalizedCategories = filteredNormalizedCategories.slice(
+    (safeCategoriesPage - 1) * CATS_PAGE_SIZE,
+    safeCategoriesPage * CATS_PAGE_SIZE
+  );
+
   const activeArticleItem = getArticleByIdAny(selectedArticleId) ?? combinedCatalog[0];
+
+  // Hydrate full article payload on demand from IndexedDB when opened for reading/editing
+  useEffect(() => {
+    if (view !== 'article' && view !== 'editor') return;
+    const targetId = activeArticleItem?.id;
+    if (!targetId) return;
+    if (generatedArticles.has(targetId) || !persistedArticleIds.has(targetId)) return;
+    let cancelled = false;
+    getArticleByIdFromDb(targetId).then((loaded) => {
+      if (cancelled || !loaded) return;
+      setGeneratedArticles((prev) => upsertBoundedArticleCache(prev, [loaded]));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, activeArticleItem?.id, generatedArticles, persistedArticleIds]);
+
   const activeArticleContent = generatedArticles.get(activeArticleItem.id);
   const activeArticleStatus = computeEffectiveArticleStatus(
     activeArticleItem,
     activeArticleContent,
-    auditRecords.get(activeArticleItem.id)
+    auditRecords.get(activeArticleItem.id),
+    Boolean(activeArticleContent || persistedArticleIds.has(activeArticleItem.id))
   );
   const activeArticleRevisions = useMemo(
     () => revisions.filter((r) => r.objectId === activeArticleItem.id),
@@ -1620,7 +1819,7 @@ export default function App() {
               <span className="hidden sm:inline text-emerald-800 dark:text-emerald-400">
                 {isInitializing
                   ? 'Memuat...'
-                  : `${generatedArticles.size.toLocaleString('id-ID')} Siap Offline`}
+                  : `${Math.max(persistedArticleIds.size, generatedArticles.size).toLocaleString('id-ID')} Siap Offline`}
               </span>
               <span className="hidden md:inline" aria-hidden="true">·</span>
               <span className="hidden md:inline">
@@ -2058,6 +2257,8 @@ export default function App() {
                           <img
                             src={LOCAL_IMAGES.hero}
                             alt="Meja riset ensiklopedia survival offline"
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             onError={() => setHeroImgError(true)}
                             className="w-full h-full object-cover"
@@ -2100,7 +2301,8 @@ export default function App() {
                         status={computeEffectiveArticleStatus(
                           art,
                           generatedArticles.get(art.id),
-                          auditRecords.get(art.id)
+                          auditRecords.get(art.id),
+                          Boolean(generatedArticles.has(art.id) || persistedArticleIds.has(art.id))
                         )}
                         onOpen={openArticle}
                       />
@@ -2130,7 +2332,8 @@ export default function App() {
                         status={computeEffectiveArticleStatus(
                           art,
                           generatedArticles.get(art.id),
-                          auditRecords.get(art.id)
+                          auditRecords.get(art.id),
+                          Boolean(generatedArticles.has(art.id) || persistedArticleIds.has(art.id))
                         )}
                         onOpen={openArticle}
                       />
@@ -2160,7 +2363,8 @@ export default function App() {
                         status={computeEffectiveArticleStatus(
                           art,
                           generatedArticles.get(art.id),
-                          auditRecords.get(art.id)
+                          auditRecords.get(art.id),
+                          Boolean(generatedArticles.has(art.id) || persistedArticleIds.has(art.id))
                         )}
                         onOpen={openArticle}
                       />
@@ -2190,7 +2394,10 @@ export default function App() {
                     <button
                       key={grp}
                       type="button"
-                      onClick={() => setSelectedGroupFilter(grp)}
+                      onClick={() => {
+                        setSelectedGroupFilter(grp);
+                        setCategoriesPage(1);
+                      }}
                       className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
                         selectedGroupFilter === grp
                           ? 'border-emerald-800 bg-emerald-900 text-white dark:bg-emerald-600 dark:border-emerald-500'
@@ -2204,7 +2411,7 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {filteredNormalizedCategories.map((cat) => (
+                {pagedNormalizedCategories.map((cat) => (
                   <button
                     key={cat.id}
                     type="button"
@@ -2244,6 +2451,30 @@ export default function App() {
                   </button>
                 ))}
               </div>
+
+              {categoriesTotalPages > 1 && (
+                <div className="flex items-center justify-between gap-4 pt-2 text-sm">
+                  <button
+                    type="button"
+                    disabled={safeCategoriesPage <= 1}
+                    onClick={() => setCategoriesPage((p) => Math.max(1, p - 1))}
+                    className="px-3.5 py-2 rounded-lg border border-stone-200 dark:border-stone-800 disabled:opacity-40 hover:bg-stone-100 dark:hover:bg-stone-900"
+                  >
+                    Sebelumnya
+                  </button>
+                  <span className="font-mono text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+                    Halaman {safeCategoriesPage} dari {categoriesTotalPages} ({filteredNormalizedCategories.length} kategori)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeCategoriesPage >= categoriesTotalPages}
+                    onClick={() => setCategoriesPage((p) => Math.min(categoriesTotalPages, p + 1))}
+                    className="px-3.5 py-2 rounded-lg border border-stone-200 dark:border-stone-800 disabled:opacity-40 hover:bg-stone-100 dark:hover:bg-stone-900"
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -2288,7 +2519,7 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {activeCategoryArticles.map((item) => (
+                {pagedCategoryArticles.map((item) => (
                   <ArticleCard
                     key={item.id}
                     item={item}
@@ -2296,12 +2527,37 @@ export default function App() {
                     status={computeEffectiveArticleStatus(
                       item,
                       generatedArticles.get(item.id),
-                      auditRecords.get(item.id)
+                      auditRecords.get(item.id),
+                      Boolean(generatedArticles.has(item.id) || persistedArticleIds.has(item.id))
                     )}
                     onOpen={openArticle}
                   />
                 ))}
               </div>
+
+              {catDetailTotalPages > 1 && (
+                <div className="flex items-center justify-between gap-4 pt-2 text-sm">
+                  <button
+                    type="button"
+                    disabled={safeCatDetailPage <= 1}
+                    onClick={() => setCatDetailPage((p) => Math.max(1, p - 1))}
+                    className="px-3.5 py-2 rounded-lg border border-stone-200 dark:border-stone-800 disabled:opacity-40 hover:bg-stone-100 dark:hover:bg-stone-900"
+                  >
+                    Sebelumnya
+                  </button>
+                  <span className="font-mono text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+                    Halaman {safeCatDetailPage} dari {catDetailTotalPages} ({activeCategoryArticles.length} artikel)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeCatDetailPage >= catDetailTotalPages}
+                    onClick={() => setCatDetailPage((p) => Math.min(catDetailTotalPages, p + 1))}
+                    className="px-3.5 py-2 rounded-lg border border-stone-200 dark:border-stone-800 disabled:opacity-40 hover:bg-stone-100 dark:hover:bg-stone-900"
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -2323,7 +2579,10 @@ export default function App() {
                     <button
                       key={sc}
                       type="button"
-                      onClick={() => setSearchScope(sc)}
+                      onClick={() => {
+                        setSearchScope(sc);
+                        setSearchPage(1);
+                      }}
                       className={`shrink-0 px-3 py-2 sm:py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap ${
                         searchScope === sc
                           ? 'border-emerald-800 bg-emerald-900 text-white dark:bg-emerald-600 dark:border-emerald-500'
@@ -2341,7 +2600,10 @@ export default function App() {
                     <input
                       type="text"
                       value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        setSearchPage(1);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && searchQuery.trim()) {
                           recordSearchHistory(searchQuery, searchScope);
@@ -2357,6 +2619,7 @@ export default function App() {
                       onChange={(e) => {
                         const val = e.target.value;
                         setSearchCatFilter(val === 'all' ? 'all' : Number(val));
+                        setSearchPage(1);
                       }}
                       aria-label="Filter Kategori"
                       className="w-full px-3 py-2.5 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900"
@@ -2372,7 +2635,10 @@ export default function App() {
                   <div className="md:col-span-2">
                     <select
                       value={searchDifficulty}
-                      onChange={(e) => setSearchDifficulty(e.target.value as DifficultyLevel | 'all')}
+                      onChange={(e) => {
+                        setSearchDifficulty(e.target.value as DifficultyLevel | 'all');
+                        setSearchPage(1);
+                      }}
                       aria-label="Tingkat Kesulitan"
                       className="w-full px-3 py-2.5 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900"
                     >
@@ -2385,7 +2651,10 @@ export default function App() {
                   <div className="md:col-span-2">
                     <select
                       value={searchRisk}
-                      onChange={(e) => setSearchRisk(e.target.value as RiskLevel | 'all')}
+                      onChange={(e) => {
+                        setSearchRisk(e.target.value as RiskLevel | 'all');
+                        setSearchPage(1);
+                      }}
                       aria-label="Tingkat Risiko"
                       className="w-full px-3 py-2.5 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900"
                     >
@@ -2402,7 +2671,10 @@ export default function App() {
                     <input
                       type="checkbox"
                       checked={onlyGenerated}
-                      onChange={(e) => setOnlyGenerated(e.target.checked)}
+                      onChange={(e) => {
+                        setOnlyGenerated(e.target.checked);
+                        setSearchPage(1);
+                      }}
                       className="rounded border-stone-300 text-emerald-800"
                     />
                     <span>Hanya artikel yang sudah tersimpan penuh offline</span>
@@ -2421,12 +2693,13 @@ export default function App() {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {searchResults.map(({ article, matchedFields }) => {
+                  {pagedSearchResults.map(({ article, matchedFields }) => {
                     const art = generatedArticles.get(article.id);
                     const effStatus = computeEffectiveArticleStatus(
                       article,
                       art,
-                      auditRecords.get(article.id)
+                      auditRecords.get(article.id),
+                      Boolean(art || persistedArticleIds.has(article.id))
                     );
                     const hasPhoto = Boolean(art?.photo?.imagePath ?? article.photoImage);
                     return (
@@ -2491,6 +2764,30 @@ export default function App() {
                       </div>
                     );
                   })}
+
+                  {searchTotalPages > 1 && (
+                    <div className="flex items-center justify-between gap-4 pt-2 text-sm">
+                      <button
+                        type="button"
+                        disabled={safeSearchPage <= 1}
+                        onClick={() => setSearchPage((p) => Math.max(1, p - 1))}
+                        className="px-3.5 py-2 rounded-lg border border-stone-200 dark:border-stone-800 disabled:opacity-40 hover:bg-stone-100 dark:hover:bg-stone-900"
+                      >
+                        Sebelumnya
+                      </button>
+                      <span className="font-mono text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+                        Halaman {safeSearchPage} dari {searchTotalPages} ({searchResults.length} hasil)
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safeSearchPage >= searchTotalPages}
+                        onClick={() => setSearchPage((p) => Math.min(searchTotalPages, p + 1))}
+                        className="px-3.5 py-2 rounded-lg border border-stone-200 dark:border-stone-800 disabled:opacity-40 hover:bg-stone-100 dark:hover:bg-stone-900"
+                      >
+                        Berikutnya
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2574,6 +2871,7 @@ export default function App() {
           {view === 'directory' && (
             <Directory1500
               generatedArticles={generatedArticles}
+              persistedArticleIds={persistedArticleIds}
               auditRecords={auditRecords}
               layout={settings.directoryLayout}
               onSelectArticle={(id, newTab) =>
@@ -2586,6 +2884,8 @@ export default function App() {
           {view === 'manage' && (
             <ManagementConsole
               generatedArticles={generatedArticles}
+              persistedArticleIds={persistedArticleIds}
+              persistedArticleBytes={persistedArticleBytes}
               auditRecords={auditRecords}
               revisions={revisions}
               auditLogs={auditLogs}
@@ -2617,6 +2917,8 @@ export default function App() {
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
               generatedArticles={generatedArticles}
+              persistedArticleCount={persistedArticleIds.size}
+              persistedArticleBytes={persistedArticleBytes}
               storedImages={storedImages}
               customCatalog={customCatalog}
               revisions={revisions}
@@ -2650,6 +2952,8 @@ export default function App() {
                     <img
                       src="/pwa-192x192.png"
                       alt={`Ikon ${APP_INFO.appName}`}
+                      loading="lazy"
+                      decoding="async"
                       className="w-14 h-14 rounded-xl border border-stone-200 dark:border-stone-800 shrink-0"
                     />
                     <div>

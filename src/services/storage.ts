@@ -135,6 +135,88 @@ const memoryCustomCategories = new Map<number, CustomCategoryRecord>();
 const memoryStoredImages = new Map<string, StoredImageAsset>();
 let memoryCheckpoint: BatchCheckpoint | null = null;
 
+const yieldToMain = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+export async function getArticleByIdFromDb(
+  id: string
+): Promise<ArticleSectionContent | undefined> {
+  const mem = memoryArticles.get(id);
+  if (mem) return mem;
+  try {
+    const db = await openDb();
+    return await new Promise<ArticleSectionContent | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_ARTICLES, 'readonly');
+      const req = tx.objectStore(STORE_ARTICLES).get(id);
+      req.onsuccess = () => resolve((req.result as ArticleSectionContent | undefined) ?? undefined);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return memoryArticles.get(id);
+  }
+}
+
+export async function getStartupArticlesSnapshot(maxSystemCached = 60): Promise<{
+  articles: Map<string, ArticleSectionContent>;
+  persistedIds: Set<string>;
+  persistedBytes: number;
+}> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_ARTICLES, 'readonly');
+      const store = tx.objectStore(STORE_ARTICLES);
+      const articles = new Map<string, ArticleSectionContent>();
+      const persistedIds = new Set<string>();
+      let persistedBytes = 0;
+      let systemCached = 0;
+
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve({ articles, persistedIds, persistedBytes });
+          return;
+        }
+        const row = cursor.value as ArticleSectionContent;
+        persistedIds.add(row.id);
+        persistedBytes += row.byteSize || (row.htmlBody ? row.htmlBody.length : 6500);
+
+        const isPriority =
+          row.editSource === 'MANUAL_EDIT' ||
+          Boolean(row.isUserCreated) ||
+          Boolean(row.photo?.imagePath?.startsWith('data:'));
+
+        if (isPriority) {
+          articles.set(row.id, row);
+        } else if (systemCached < maxSystemCached) {
+          articles.set(row.id, row);
+          systemCached++;
+        }
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    const articles = new Map<string, ArticleSectionContent>();
+    const persistedIds = new Set<string>();
+    let persistedBytes = 0;
+    let systemCached = 0;
+    for (const [id, row] of memoryArticles) {
+      persistedIds.add(id);
+      persistedBytes += row.byteSize || (row.htmlBody ? row.htmlBody.length : 6500);
+      const isPriority =
+        row.editSource === 'MANUAL_EDIT' ||
+        Boolean(row.isUserCreated) ||
+        Boolean(row.photo?.imagePath?.startsWith('data:'));
+      if (isPriority || systemCached < maxSystemCached) {
+        articles.set(id, row);
+        if (!isPriority) systemCached++;
+      }
+    }
+    return { articles, persistedIds, persistedBytes };
+  }
+}
+
 export async function getAllGeneratedArticles(): Promise<Map<string, ArticleSectionContent>> {
   try {
     const db = await openDb();
@@ -161,12 +243,10 @@ export async function saveSingleArticle(article: ArticleSectionContent): Promise
 }
 
 export async function saveArticlesBatch(articles: ArticleSectionContent[]): Promise<void> {
-  for (const a of articles) {
-    memoryArticles.set(a.id, a);
-  }
+  if (articles.length === 0) return;
   try {
     const db = await openDb();
-    const chunkSize = 1000;
+    const chunkSize = 400;
     for (let i = 0; i < articles.length; i += chunkSize) {
       const slice = articles.slice(i, i + chunkSize);
       await new Promise<void>((resolve, reject) => {
@@ -178,9 +258,14 @@ export async function saveArticlesBatch(articles: ArticleSectionContent[]): Prom
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
+      if (i + chunkSize < articles.length) {
+        await yieldToMain();
+      }
     }
   } catch {
-    // Fallback already stored in memoryArticles
+    for (const a of articles) {
+      memoryArticles.set(a.id, a);
+    }
   }
 }
 
@@ -422,13 +507,14 @@ export async function saveStoredImageWithDedup(
 }
 
 export function buildCheckpointFromArticles(
-  articlesMap: Map<string, ArticleSectionContent>,
+  articlesOrIds: Map<string, ArticleSectionContent> | Set<string>,
   failedIds: { id: string; reason: string }[] = [],
   status: BatchCheckpoint['status'] = 'paused',
   lastBatchNumber?: number
 ): BatchCheckpoint {
-  const completedIds = Array.from(articlesMap.keys()).sort();
-  const completedSet = new Set(completedIds);
+  const completedSet =
+    articlesOrIds instanceof Set ? articlesOrIds : new Set(articlesOrIds.keys());
+  const completedIds = Array.from(completedSet).sort();
 
   const completedCategoryIds = CATEGORIES.filter((cat) => {
     const catItems = CATEGORY_STATS.get(cat.id)?.items ?? [];
@@ -495,6 +581,8 @@ export async function initializeLibraryStorage(
   seedMode: 'all' | 'batch1' = 'batch1'
 ): Promise<{
   articles: Map<string, ArticleSectionContent>;
+  persistedIds: Set<string>;
+  persistedBytes: number;
   checkpoint: BatchCheckpoint;
 }> {
   let liteCompacted = false;
@@ -538,7 +626,7 @@ export async function initializeLibraryStorage(
       });
 
       if (staleIds.length > 500) {
-        const chunkSize = 500;
+        const chunkSize = 400;
         for (let i = 0; i < staleIds.length; i += chunkSize) {
           const slice = staleIds.slice(i, i + chunkSize);
           await new Promise<void>((resolve, reject) => {
@@ -548,6 +636,7 @@ export async function initializeLibraryStorage(
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
           });
+          await yieldToMain();
         }
       }
       try {
@@ -560,11 +649,11 @@ export async function initializeLibraryStorage(
     }
   }
 
-  let articles = await getAllGeneratedArticles();
+  let { articles, persistedIds, persistedBytes } = await getStartupArticlesSnapshot(60);
   let checkpoint = await loadCheckpoint();
 
-  const needsSeed = articles.size === 0;
-  const needsFullBatchUpgrade = seedMode === 'all' && articles.size < ARTICLE_CATALOG.length;
+  const needsSeed = persistedIds.size === 0;
+  const needsFullBatchUpgrade = seedMode === 'all' && persistedIds.size < ARTICLE_CATALOG.length;
 
   if (needsSeed || needsFullBatchUpgrade) {
     const seedItems =
@@ -574,17 +663,27 @@ export async function initializeLibraryStorage(
 
     const toSave: ArticleSectionContent[] = [];
     const nextMap = new Map<string, ArticleSectionContent>(articles);
+    const nextIds = new Set<string>(persistedIds);
+    let nextBytes = persistedBytes;
 
     for (const item of seedItems) {
       const existing = articles.get(item.id);
       if (existing && (existing.editSource === 'MANUAL_EDIT' || existing.photo?.imagePath?.startsWith('data:'))) {
         continue;
       }
+      if (seedMode === 'all' && persistedIds.has(item.id)) continue;
       const compiled = compileArticleContent(
         item,
-        seedMode === 'batch1' ? 'preloaded' : 'offline-engine'
+        seedMode === 'batch1' ? 'preloaded' : 'offline-engine',
+        { skipHtmlBody: seedMode === 'all' }
       );
-      nextMap.set(compiled.id, compiled);
+      if (!nextIds.has(compiled.id)) {
+        nextIds.add(compiled.id);
+        nextBytes += compiled.byteSize;
+      }
+      if (seedMode === 'batch1' || nextMap.size < 60) {
+        nextMap.set(compiled.id, compiled);
+      }
       toSave.push(compiled);
     }
 
@@ -592,8 +691,10 @@ export async function initializeLibraryStorage(
       await saveArticlesBatch(toSave);
     }
     articles = nextMap;
+    persistedIds = nextIds;
+    persistedBytes = nextBytes;
     checkpoint = buildCheckpointFromArticles(
-      articles,
+      persistedIds,
       [],
       seedMode === 'batch1' ? 'paused' : 'completed',
       seedMode === 'batch1' ? 1 : CATEGORIES.length
@@ -605,11 +706,11 @@ export async function initializeLibraryStorage(
       // ignore
     }
   } else {
-    checkpoint = buildCheckpointFromArticles(articles, checkpoint?.failedIds ?? [], 'paused');
+    checkpoint = buildCheckpointFromArticles(persistedIds, checkpoint?.failedIds ?? [], 'paused');
     await saveCheckpoint(checkpoint);
   }
 
-  return { articles, checkpoint };
+  return { articles, persistedIds, persistedBytes, checkpoint };
 }
 
 export function loadAppSettings(): AppSettings {
@@ -687,12 +788,23 @@ export function calculateStorageReport(
   storedImages: StoredImageAsset[] = [],
   customCatalog: ArticleCatalogItem[] = [],
   revisions: ArticleRevision[] = [],
-  auditRecordsCount = 0
+  auditRecordsCount = 0,
+  persistedCountOverride?: number,
+  persistedBytesOverride?: number
 ): StorageReport {
-  let articlesHtmlBytes = 0;
+  let ramBytes = 0;
   for (const a of articles.values()) {
-    articlesHtmlBytes += a.byteSize || new TextEncoder().encode(a.htmlBody).length;
+    ramBytes += a.byteSize || (a.htmlBody ? a.htmlBody.length : 6500);
   }
+
+  const effectiveArticleCount =
+    persistedCountOverride !== undefined && persistedCountOverride > articles.size
+      ? persistedCountOverride
+      : articles.size;
+  const articlesHtmlBytes =
+    persistedBytesOverride !== undefined && persistedBytesOverride > ramBytes
+      ? persistedBytesOverride
+      : ramBytes;
 
   const staticCatalogBytes = ARTICLE_CATALOG.length * 420;
   const customCatalogBytes =
@@ -729,7 +841,7 @@ export function calculateStorageReport(
 
   const totalCatalogCount = ARTICLE_CATALOG.length + customCatalog.length;
   const avgArticleBytes =
-    articles.size > 0 ? Math.round(articlesHtmlBytes / articles.size) : 8000;
+    effectiveArticleCount > 0 ? Math.round(articlesHtmlBytes / effectiveArticleCount) : 8000;
   const estimatedFullBytes =
     avgArticleBytes * totalCatalogCount +
     catalogJsonBytes +
@@ -753,7 +865,7 @@ export function calculateStorageReport(
     metadataBytes,
     duplicateImagesSavedBytes,
     appAssetsBytes,
-    articleCountGenerated: articles.size,
+    articleCountGenerated: effectiveArticleCount,
     estimatedFullBytes,
   };
 }

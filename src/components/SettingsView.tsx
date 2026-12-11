@@ -35,6 +35,8 @@ interface SettingsViewProps {
   settings: AppSettings;
   onUpdateSettings: (next: AppSettings) => void;
   generatedArticles: Map<string, ArticleSectionContent>;
+  persistedArticleCount?: number;
+  persistedArticleBytes?: number;
   storedImages?: StoredImageAsset[];
   customCatalog?: ArticleCatalogItem[];
   revisions?: ArticleRevision[];
@@ -56,6 +58,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   onUpdateSettings,
   generatedArticles,
+  persistedArticleCount,
+  persistedArticleBytes,
   storedImages = [],
   customCatalog = [],
   revisions = [],
@@ -79,9 +83,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         storedImages,
         customCatalog,
         revisions,
-        auditRecordsCount
+        auditRecordsCount,
+        persistedArticleCount,
+        persistedArticleBytes
       ),
-    [generatedArticles, storedImages, customCatalog, revisions, auditRecordsCount]
+    [
+      generatedArticles,
+      storedImages,
+      customCatalog,
+      revisions,
+      auditRecordsCount,
+      persistedArticleCount,
+      persistedArticleBytes,
+    ]
   );
 
   const savedDraftKeys = useMemo(() => {

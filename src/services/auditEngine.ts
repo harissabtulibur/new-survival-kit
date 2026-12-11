@@ -143,10 +143,19 @@ export function getCatalogDuplicateGroups(): {
 export function computeEffectiveArticleStatus(
   item: ArticleCatalogItem,
   content: ArticleSectionContent | undefined,
-  audit: ArticleAuditRecord | undefined
+  audit: ArticleAuditRecord | undefined,
+  isPersistedOffline?: boolean
 ): VerificationStatus {
   if (audit) return audit.status;
-  if (!content) return 'INCOMPLETE';
+  if (!content) {
+    if (isPersistedOffline) {
+      if (item.imageRecord?.verificationStatus === 'IMAGE_MISSING' && !item.photoImage) {
+        return 'IMAGE_MISSING';
+      }
+      return 'NOT_CHECKED';
+    }
+    return 'INCOMPLETE';
+  }
   if (content.verificationStatus) return content.verificationStatus;
   if (content.imageRecord?.verificationStatus === 'IMAGE_MISSING' && !content.photo?.imagePath) {
     return 'IMAGE_MISSING';
@@ -157,7 +166,8 @@ export function computeEffectiveArticleStatus(
 export function computeProjectAuditSummary(
   generatedArticles: Map<string, ArticleSectionContent>,
   auditRecords: Map<string, ArticleAuditRecord>,
-  revisionsCount = 0
+  revisionsCount = 0,
+  persistedIds?: Set<string>
 ): ProjectAuditSummary {
   const allCatalog = getCombinedCatalog();
   const allCategories = getCombinedCategories();
@@ -183,7 +193,8 @@ export function computeProjectAuditSummary(
   for (const item of allCatalog) {
     const content = generatedArticles.get(item.id);
     const audit = auditRecords.get(item.id);
-    const status = computeEffectiveArticleStatus(item, content, audit);
+    const isPersisted = persistedIds ? persistedIds.has(item.id) : Boolean(content);
+    const status = computeEffectiveArticleStatus(item, content, audit, isPersisted);
 
     if (audit) {
       checkedCatSet.add(item.categoryId);
@@ -254,9 +265,13 @@ export function computeProjectAuditSummary(
     }
   }
 
+  const readyOfflineCount = persistedIds
+    ? Math.max(persistedIds.size, generatedArticles.size)
+    : generatedArticles.size;
+
   return {
     totalArticles: allCatalog.length,
-    readyOfflineCount: generatedArticles.size,
+    readyOfflineCount,
     verifiedArticles,
     notCheckedArticles,
     needsCorrectionArticles,
@@ -285,7 +300,8 @@ export function buildAuditQueueItems(
   auditRecords: Map<string, ArticleAuditRecord>,
   filterStatus: VerificationStatus | 'ALL' | 'DUPLICATE_LATIN' | 'MANUAL_EDIT',
   searchQuery: string,
-  limit = 80
+  limit = 80,
+  persistedIds?: Set<string>
 ): AuditQueueItem[] {
   const { byArticleId: dupById } = getCatalogDuplicateGroups();
   const q = searchQuery.trim().toLowerCase();
@@ -294,7 +310,8 @@ export function buildAuditQueueItems(
   for (const item of getCombinedCatalog()) {
     const content = generatedArticles.get(item.id);
     const audit = auditRecords.get(item.id);
-    const effectiveStatus = computeEffectiveArticleStatus(item, content, audit);
+    const isPersisted = Boolean(content || persistedIds?.has(item.id));
+    const effectiveStatus = computeEffectiveArticleStatus(item, content, audit, isPersisted);
     const dupes = dupById.get(item.id);
 
     const hasPhoto = Boolean(content?.photo?.imagePath ?? item.photoImage);
@@ -336,9 +353,9 @@ export function buildAuditQueueItems(
     if (dupes && dupes.length > 0) {
       issues.push(`Duplikat nama Latin dengan #${dupes.slice(0, 3).join(', #')}`);
     }
-    if (!content) {
+    if (!isPersisted) {
       issues.push('Artikel belum dikompilasi ke penyimpanan offline');
-    } else if (!content.validated && content.validationIssues.length > 0) {
+    } else if (content && !content.validated && content.validationIssues.length > 0) {
       issues.push(...content.validationIssues);
     }
     if (linkStatus !== 'VALID') {

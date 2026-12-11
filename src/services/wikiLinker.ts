@@ -230,13 +230,14 @@ export function findWikiSegments(
   maxLinks = 5,
   customLinks?: { anchorText: string; targetArticleId: string }[]
 ): WikiTextSegment[] {
-  if (!text || text.length < 6) {
+  if (!text || text.length < 6 || !/[A-Za-z0-9]/.test(text)) {
     return [{ type: 'text', text }];
   }
 
   const buckets = getBuckets();
-  const customMap = new Map<string, WikiLinkTarget[]>();
+  let customMap: Map<string, WikiLinkTarget[]> | null = null;
   if (customLinks && customLinks.length > 0) {
+    customMap = new Map<string, WikiLinkTarget[]>();
     for (const cl of customLinks) {
       const targetArt = getArticleByIdAny(cl.targetArticleId);
       if (!targetArt || targetArt.id === currentArticleId) continue;
@@ -280,7 +281,7 @@ export function findWikiSegments(
 
   while (wi < wordMatches.length && linkCount < maxLinks) {
     const token = wordMatches[wi];
-    const customCands = customMap.get(token.lower) ?? [];
+    const customCands = customMap?.get(token.lower) ?? [];
     const globalCands = buckets.get(token.lower) ?? [];
     const candidates = customCands.length > 0 ? [...customCands, ...globalCands] : globalCands;
 

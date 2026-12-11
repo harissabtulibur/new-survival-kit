@@ -10,9 +10,11 @@ export interface SearchQueryOptions {
   difficulty?: DifficultyLevel | 'all';
   riskLevel?: RiskLevel | 'all';
   onlyGenerated?: boolean;
+  persistedIds?: Set<string>;
   fuzzyEnabled?: boolean;
   generatedMap?: Map<string, ArticleSectionContent>;
   limit?: number;
+  offset?: number;
 }
 
 export interface SearchResultItem {
@@ -75,28 +77,38 @@ function editDistance(a: string, b: string): number {
   return dp[n];
 }
 
+// Compact index entry: avoids storing 5 duplicate padded/concatenated copies across 25,163+ items
 interface IndexedSearchEntry {
   article: ArticleCatalogItem;
   normTitle: string;
   titlePrimary: string;
   titleWordCount: number;
-  paddedTitle: string;
-  paddedKeywords: string;
-  paddedCategory: string;
-  paddedSummary: string;
-  haystack: string;
+  normKeywords: string;
+  normSummary: string;
 }
 
 let cachedSearchIndex: IndexedSearchEntry[] | null = null;
+let normCategoryCache: Map<number, string> = new Map();
 let categoryAliasesMap: Map<number, string[]> = new Map();
 
 export function invalidateSearchIndex(): void {
   cachedSearchIndex = null;
+  normCategoryCache = new Map();
 }
 
 export function setSearchCategoryAliases(aliases: Map<number, string[]>): void {
   categoryAliasesMap = aliases;
   cachedSearchIndex = null;
+  normCategoryCache = new Map();
+}
+
+function getNormCategory(item: ArticleCatalogItem): string {
+  const hit = normCategoryCache.get(item.categoryId);
+  if (hit !== undefined) return hit;
+  const aliases = categoryAliasesMap.get(item.categoryId) ?? [];
+  const computed = normalizeText(`${item.categoryName} ${aliases.join(' ')}`);
+  normCategoryCache.set(item.categoryId, computed);
+  return computed;
 }
 
 function getSearchIndex(): IndexedSearchEntry[] {
@@ -106,8 +118,7 @@ function getSearchIndex(): IndexedSearchEntry[] {
     const normTitle = normalizeText(item.title);
     const primaryRaw = item.title.split('(')[0].split('/')[0].trim();
     const titlePrimary = normalizeText(primaryRaw) || normTitle;
-    const aliases = categoryAliasesMap.get(item.categoryId) ?? [];
-    const normCategory = normalizeText(`${item.categoryName} ${aliases.join(' ')}`);
+    getNormCategory(item);
     const normSummary = normalizeText(item.summary);
     const wikiExtra = item.wikiMeta
       ? normalizeText(
@@ -122,23 +133,39 @@ function getSearchIndex(): IndexedSearchEntry[] {
       normTitle,
       titlePrimary,
       titleWordCount,
-      paddedTitle: ` ${normTitle} `,
-      paddedKeywords: ` ${normKeywords} `,
-      paddedCategory: ` ${normCategory} `,
-      paddedSummary: ` ${normSummary} `,
-      haystack: ` ${normTitle} ${normCategory} ${normSummary} ${normKeywords} `,
+      normKeywords,
+      normSummary,
     };
   });
   return cachedSearchIndex;
 }
 
-function paddedMatch(
+function tokenMatchInNorm(
   token: string,
-  paddedText: string
+  normText: string
 ): 'exact' | 'prefix' | null {
-  if (paddedText.includes(` ${token} `)) return 'exact';
-  if (token.length >= 3 && paddedText.includes(` ${token}`)) return 'prefix';
-  return null;
+  if (!normText || !token) return null;
+  let pos = 0;
+  let hasPrefix = false;
+  const tLen = token.length;
+  const nLen = normText.length;
+
+  while (pos < nLen) {
+    const idx = normText.indexOf(token, pos);
+    if (idx === -1) break;
+    const atWordStart = idx === 0 || normText.charCodeAt(idx - 1) === 32;
+    if (atWordStart) {
+      const end = idx + tLen;
+      if (end === nLen || normText.charCodeAt(end) === 32) {
+        return 'exact';
+      }
+      if (tLen >= 3) {
+        hasPrefix = true;
+      }
+    }
+    pos = idx + 1;
+  }
+  return hasPrefix ? 'prefix' : null;
 }
 
 function fuzzyMatchInText(token: string, normText: string): boolean {
@@ -169,9 +196,11 @@ export function searchArticles(options: SearchQueryOptions): SearchResultItem[] 
     difficulty = 'all',
     riskLevel = 'all',
     onlyGenerated = false,
+    persistedIds,
     fuzzyEnabled = true,
     generatedMap,
     limit = 100,
+    offset = 0,
   } = options;
 
   const cleanQuery = normalizeText(query);
@@ -190,7 +219,7 @@ export function searchArticles(options: SearchQueryOptions): SearchResultItem[] 
     if (riskLevel !== 'all' && item.riskLevel !== riskLevel) continue;
 
     const generated = generatedMap?.get(item.id);
-    const isGenerated = Boolean(generated);
+    const isGenerated = Boolean(generated || persistedIds?.has(item.id));
     if (onlyGenerated && !isGenerated) continue;
 
     if (queryTokens.length === 0) {
@@ -203,16 +232,24 @@ export function searchArticles(options: SearchQueryOptions): SearchResultItem[] 
       continue;
     }
 
+    const normCategory = normCategoryCache.get(item.categoryId) ?? '';
     const isDirectId = item.id === cleanQuery || String(item.numericId) === cleanQuery;
     const tok0 = queryTokens[0];
 
     const hasFastHit = isSingleWord
       ? isDirectId ||
-        paddedMatch(tok0, entry.paddedTitle) !== null ||
-        paddedMatch(tok0, entry.paddedKeywords) !== null ||
-        paddedMatch(tok0, entry.paddedCategory) !== null ||
-        paddedMatch(tok0, entry.paddedSummary) !== null
-      : isDirectId || queryTokens.some((t) => entry.haystack.includes(t.length >= 3 ? ` ${t}` : ` ${t} `));
+        tokenMatchInNorm(tok0, entry.normTitle) !== null ||
+        tokenMatchInNorm(tok0, entry.normKeywords) !== null ||
+        tokenMatchInNorm(tok0, normCategory) !== null ||
+        tokenMatchInNorm(tok0, entry.normSummary) !== null
+      : isDirectId ||
+        queryTokens.some(
+          (t) =>
+            tokenMatchInNorm(t, entry.normTitle) !== null ||
+            tokenMatchInNorm(t, entry.normKeywords) !== null ||
+            tokenMatchInNorm(t, normCategory) !== null ||
+            tokenMatchInNorm(t, entry.normSummary) !== null
+        );
 
     if (!hasFastHit) {
       if (fuzzyEnabled && queryTokens.length <= 2) {
@@ -241,7 +278,7 @@ export function searchArticles(options: SearchQueryOptions): SearchResultItem[] 
       } else if (entry.normTitle.includes(cleanQuery)) {
         totalScore += 320;
         matchedFields.add('Judul');
-      } else if (queryTokens.length >= 2 && entry.paddedCategory.includes(cleanQuery)) {
+      } else if (queryTokens.length >= 2 && normCategory.includes(cleanQuery)) {
         totalScore += 850;
         matchedFields.add('Kategori Persis');
       }
@@ -250,7 +287,7 @@ export function searchArticles(options: SearchQueryOptions): SearchResultItem[] 
     for (const token of queryTokens) {
       let tokenScore = 0;
 
-      const titleMatch = paddedMatch(token, entry.paddedTitle);
+      const titleMatch = tokenMatchInNorm(token, entry.normTitle);
       if (titleMatch === 'exact') {
         const isFirstWord = entry.normTitle.startsWith(`${token} `) || entry.normTitle === token;
         tokenScore += isFirstWord ? 900 : 520;
@@ -260,7 +297,7 @@ export function searchArticles(options: SearchQueryOptions): SearchResultItem[] 
         matchedFields.add('Judul');
       }
 
-      const kwMatch = paddedMatch(token, entry.paddedKeywords);
+      const kwMatch = tokenMatchInNorm(token, entry.normKeywords);
       if (kwMatch === 'exact') {
         tokenScore += 140;
         matchedFields.add('Kata Kunci');
@@ -269,7 +306,7 @@ export function searchArticles(options: SearchQueryOptions): SearchResultItem[] 
         matchedFields.add('Kata Kunci');
       }
 
-      const catMatch = paddedMatch(token, entry.paddedCategory);
+      const catMatch = tokenMatchInNorm(token, normCategory);
       if (catMatch === 'exact') {
         tokenScore += 42;
         matchedFields.add('Kategori');
@@ -278,7 +315,7 @@ export function searchArticles(options: SearchQueryOptions): SearchResultItem[] 
         matchedFields.add('Kategori');
       }
 
-      const sumMatch = paddedMatch(token, entry.paddedSummary);
+      const sumMatch = tokenMatchInNorm(token, entry.normSummary);
       if (sumMatch === 'exact') {
         tokenScore += 20;
         matchedFields.add('Deskripsi');
@@ -330,13 +367,13 @@ export function searchArticles(options: SearchQueryOptions): SearchResultItem[] 
         if (fuzzyMatchInText(token, entry.normTitle)) {
           fuzzyScore += 85;
           matchedFields.add('Judul (Mirip)');
-        } else if (fuzzyMatchInText(token, entry.paddedKeywords.trim())) {
+        } else if (fuzzyMatchInText(token, entry.normKeywords)) {
           fuzzyScore += 32;
           matchedFields.add('Kata Kunci (Mirip)');
         }
       }
       if (fuzzyScore > 0) {
-        const isGenerated = Boolean(generatedMap?.has(entry.article.id));
+        const isGenerated = Boolean(generatedMap?.has(entry.article.id) || persistedIds?.has(entry.article.id));
         results.push({
           article: entry.article,
           score: fuzzyScore + (isGenerated ? 3 : 0),
@@ -348,7 +385,7 @@ export function searchArticles(options: SearchQueryOptions): SearchResultItem[] 
   }
 
   results.sort((a, b) => b.score - a.score || a.article.numericId - b.article.numericId);
-  return results.slice(0, limit);
+  return results.slice(offset, offset + limit);
 }
 
 export function getRelatedRecommendations(
